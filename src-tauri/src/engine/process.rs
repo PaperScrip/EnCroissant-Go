@@ -41,19 +41,148 @@ pub enum EngineLog {
     Engine(String),
 }
 
-pub type EngineReader = Lines<BufReader<ChildStdout>>;
+pub enum EngineReader {
+    Child(Lines<BufReader<ChildStdout>>),
+    #[cfg(target_os = "android")]
+    Embedded(tokio::sync::mpsc::UnboundedReceiver<std::io::Result<String>>),
+}
+
+impl EngineReader {
+    pub async fn next_line(&mut self) -> std::io::Result<Option<String>> {
+        match self {
+            Self::Child(lines) => lines.next_line().await,
+            #[cfg(target_os = "android")]
+            Self::Embedded(rx) => match rx.recv().await {
+                Some(Ok(line)) => Ok(Some(line)),
+                Some(Err(err)) => Err(err),
+                None => Ok(None),
+            },
+        }
+    }
+}
+
+enum EngineBackend {
+    Child {
+        stdin: ChildStdin,
+        child: Child,
+    },
+    #[cfg(target_os = "android")]
+    Embedded {
+        session: Arc<super::embedded_lc0::EmbeddedLc0Session>,
+    },
+}
 
 pub struct BaseEngine {
-    pub stdin: ChildStdin,
+    backend: EngineBackend,
     pub reader: Option<EngineReader>,
-    #[allow(dead_code)]
-    child: Child,
     logs: Arc<StdMutex<Vec<EngineLog>>>,
     stderr_lines: Arc<StdMutex<VecDeque<String>>>,
 }
 
 impl BaseEngine {
     pub async fn spawn(path: PathBuf) -> Result<Self, Error> {
+        #[cfg(target_os = "android")]
+        {
+            let is_lc0 = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .map(|n| n.to_ascii_lowercase().contains("lc0"))
+                .unwrap_or(false);
+
+            if is_lc0 {
+                let cache_base = crate::ANDROID_APP_DATA_DIR.get().cloned();
+                if let Some(ref base) = cache_base {
+                    let lc0_dir = base.join("lc0");
+                    if let Err(err) = std::fs::create_dir_all(&lc0_dir) {
+                        log::warn!("Failed to create {}: {err}", lc0_dir.display());
+                    }
+                }
+                match super::embedded_lc0::EmbeddedLc0Session::new(cache_base.as_deref()) {
+                    Ok(session) => {
+                        log::info!(
+                            "Spawned in-process Lc0 (liblc0_embedded.so) in classloader-namespace (cache_base={:?})",
+                            cache_base
+                        );
+                        let session = Arc::new(session);
+                        let logs = Arc::new(StdMutex::new(Vec::new()));
+                        let stderr_lines =
+                            Arc::new(StdMutex::new(VecDeque::with_capacity(STDERR_RING_CAPACITY)));
+                        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+
+                        let reader_session = Arc::clone(&session);
+                        let stderr_clone = Arc::clone(&stderr_lines);
+                        let logs_clone = Arc::clone(&logs);
+                        std::thread::Builder::new()
+                            .name("lc0-embedded-reader".to_string())
+                            .spawn(move || loop {
+                                match reader_session.read_line_blocking() {
+                                    Ok(Some(line)) => {
+                                        if tx.send(Ok(line)).is_err() {
+                                            break;
+                                        }
+                                    }
+                                    Ok(None) => {
+                                        let err_msg = reader_session.last_error();
+                                        if !err_msg.is_empty() {
+                                            if let Ok(mut buf) = stderr_clone.lock() {
+                                                if buf.len() >= STDERR_RING_CAPACITY {
+                                                    buf.pop_front();
+                                                }
+                                                buf.push_back(err_msg.clone());
+                                            }
+                                            if let Ok(mut log_vec) = logs_clone.lock() {
+                                                log_vec.push(EngineLog::Engine(format!(
+                                                    "[stderr] {}",
+                                                    err_msg
+                                                )));
+                                            }
+                                        }
+                                        break;
+                                    }
+                                    Err(err) => {
+                                        let msg = err.to_string();
+                                        if !msg.is_empty() {
+                                            error!("Embedded Lc0 error: {}", msg);
+                                            if let Ok(mut buf) = stderr_clone.lock() {
+                                                if buf.len() >= STDERR_RING_CAPACITY {
+                                                    buf.pop_front();
+                                                }
+                                                buf.push_back(msg.clone());
+                                            }
+                                            if let Ok(mut log_vec) = logs_clone.lock() {
+                                                log_vec.push(EngineLog::Engine(format!(
+                                                    "[stderr] {}",
+                                                    msg
+                                                )));
+                                            }
+                                        }
+                                        let _ = tx.send(Err(err));
+                                        break;
+                                    }
+                                }
+                            })
+                            .map_err(|e| {
+                                Error::Message(format!("Failed to spawn Lc0 reader thread: {e}"))
+                            })?;
+
+                        return Ok(Self {
+                            backend: EngineBackend::Embedded { session },
+                            reader: Some(EngineReader::Embedded(rx)),
+                            logs,
+                            stderr_lines,
+                        });
+                    }
+                    Err(err) => {
+                        log::warn!(
+                            "Failed to initialize in-process liblc0_embedded.so ({}); falling back to subprocess {}",
+                            err,
+                            path.display()
+                        );
+                    }
+                }
+            }
+        }
+
         let mut command = Command::new(&path);
         #[cfg(target_os = "android")]
         {
@@ -99,7 +228,7 @@ impl BaseEngine {
 
         let stdin = child.stdin.take().ok_or(Error::NoStdin)?;
         let stdout = child.stdout.take().ok_or(Error::NoStdout)?;
-        let reader = BufReader::new(stdout).lines();
+        let reader = EngineReader::Child(BufReader::new(stdout).lines());
 
         let logs = Arc::new(StdMutex::new(Vec::new()));
         let stderr_lines = Arc::new(StdMutex::new(VecDeque::with_capacity(STDERR_RING_CAPACITY)));
@@ -127,9 +256,8 @@ impl BaseEngine {
         }
 
         Ok(Self {
-            stdin,
+            backend: EngineBackend::Child { stdin, child },
             reader: Some(reader),
-            child,
             logs,
             stderr_lines,
         })
@@ -151,10 +279,19 @@ impl BaseEngine {
     }
 
     pub fn recent_stderr(&self) -> Vec<String> {
-        self.stderr_lines
+        let mut out = self
+            .stderr_lines
             .lock()
-            .map(|guard| guard.iter().cloned().collect())
-            .unwrap_or_default()
+            .map(|guard| guard.iter().cloned().collect::<Vec<_>>())
+            .unwrap_or_default();
+        #[cfg(target_os = "android")]
+        if let EngineBackend::Embedded { ref session } = self.backend {
+            let err = session.last_error();
+            if !err.is_empty() && !out.iter().any(|l| l == &err) {
+                out.push(err);
+            }
+        }
+        out
     }
 
     pub fn clear_stderr(&self) {
@@ -184,17 +321,23 @@ impl BaseEngine {
     }
 
     pub async fn wait_exit_status(&mut self, timeout_ms: u64) -> Option<ExitStatus> {
-        if let Ok(Some(status)) = self.child.try_wait() {
-            // Give stderr reader a brief moment to flush remaining buffered lines.
-            tokio::time::sleep(Duration::from_millis(40)).await;
-            return Some(status);
-        }
-        match tokio::time::timeout(Duration::from_millis(timeout_ms), self.child.wait()).await {
-            Ok(Ok(status)) => {
-                tokio::time::sleep(Duration::from_millis(40)).await;
-                Some(status)
+        match &mut self.backend {
+            EngineBackend::Child { child, .. } => {
+                if let Ok(Some(status)) = child.try_wait() {
+                    // Give stderr reader a brief moment to flush remaining buffered lines.
+                    tokio::time::sleep(Duration::from_millis(40)).await;
+                    return Some(status);
+                }
+                match tokio::time::timeout(Duration::from_millis(timeout_ms), child.wait()).await {
+                    Ok(Ok(status)) => {
+                        tokio::time::sleep(Duration::from_millis(40)).await;
+                        Some(status)
+                    }
+                    _ => None,
+                }
             }
-            _ => None,
+            #[cfg(target_os = "android")]
+            EngineBackend::Embedded { .. } => None,
         }
     }
 
@@ -240,9 +383,18 @@ impl BaseEngine {
 
     pub async fn send(&mut self, cmd: &str) -> Result<(), Error> {
         self.log_gui(cmd);
-        let msg = format!("{}\n", cmd);
-        self.stdin.write_all(msg.as_bytes()).await?;
-        Ok(())
+        match &mut self.backend {
+            EngineBackend::Child { stdin, .. } => {
+                let msg = format!("{}\n", cmd);
+                stdin.write_all(msg.as_bytes()).await?;
+                Ok(())
+            }
+            #[cfg(target_os = "android")]
+            EngineBackend::Embedded { session } => {
+                session.send_line(cmd)?;
+                Ok(())
+            }
+        }
     }
 
     pub async fn wait_for(&mut self, expected: &str) -> Result<(), Error> {
@@ -390,13 +542,21 @@ impl BaseEngine {
     }
 
     pub fn kill_sync(&mut self) {
-        let _ = self.child.start_kill();
+        match &mut self.backend {
+            EngineBackend::Child { child, .. } => {
+                let _ = child.start_kill();
+            }
+            #[cfg(target_os = "android")]
+            EngineBackend::Embedded { session } => {
+                session.stop();
+            }
+        }
     }
 }
 
 impl Drop for BaseEngine {
     fn drop(&mut self) {
-        let _ = self.child.start_kill();
+        self.kill_sync();
     }
 }
 
