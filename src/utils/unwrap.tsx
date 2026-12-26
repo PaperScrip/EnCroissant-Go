@@ -9,9 +9,11 @@ export function unwrap<T>(result: Result<T, string>): T {
     return result.data;
   }
   error(result.error);
+  const toastMessage =
+    result.error.length > 280 ? `${result.error.slice(0, 280)}…` : result.error;
   notifications.show({
     title: "Error",
-    message: result.error,
+    message: toastMessage,
     color: "red",
     icon: <IconX />,
   });

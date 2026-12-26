@@ -287,8 +287,11 @@ function BestMovesComponent({
                       backgroundColor: "rgba(224, 49, 49, 0.12)",
                       border: "1px solid rgba(224, 49, 49, 0.45)",
                       borderRadius: "var(--mantine-radius-sm)",
-                      maxHeight: 120,
+                      maxHeight: 140,
                       overflowY: "auto",
+                      WebkitOverflowScrolling: "touch",
+                      touchAction: "pan-y",
+                      userSelect: "text",
                     }}
                   >
                     <Text
@@ -383,7 +386,7 @@ function EngineTop({
           {name}
         </Text>
         {/lc0/i.test(name) ? (
-          <span className="engine-hw-badge">OpenCL GPU</span>
+          <span className="engine-hw-badge">OpenCL/CPU</span>
         ) : /stockfish/i.test(name) ? (
           <span className="engine-hw-badge">CPU</span>
         ) : null}

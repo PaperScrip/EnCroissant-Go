@@ -328,11 +328,25 @@ pub async fn get_engine_logs(
 const LC0_BUNDLED_WEIGHTS_NAME: &str = "128x10.T17.6-swa-20000.pb.gz";
 const LC0_FIRST_OUTPUT_TIMEOUT_SECS: u64 = 25;
 
-fn is_lc0_path(path: &std::path::Path) -> bool {
+/// Remembers across the app session when Lc0's OpenCL backend has failed on this device
+/// (e.g. Android linker namespace blocking libOpenCL.so), so subsequent moves, engine reuses,
+/// new tabs, and game analysis stay on Backend=eigen instead of re-sending Backend=opencl
+/// and crashing the running Lc0 process.
+static LC0_OPENCL_FAILED: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn is_lc0_path(path: &std::path::Path) -> bool {
     path.file_name()
         .and_then(|n| n.to_str())
         .map(|n| n.to_ascii_lowercase().contains("lc0"))
         .unwrap_or(false)
+}
+
+pub(crate) fn is_lc0_opencl_failed() -> bool {
+    LC0_OPENCL_FAILED.load(Ordering::Relaxed)
+}
+
+fn mark_lc0_opencl_failed() {
+    LC0_OPENCL_FAILED.store(true, Ordering::Relaxed);
 }
 
 fn is_lc0_forced_eigen(options: &EngineOptions) -> bool {
@@ -359,6 +373,28 @@ fn force_lc0_eigen_backend(options: &mut EngineOptions) {
     }
 }
 
+/// Rewrites Backend=opencl (or unset Backend) to Backend=eigen when OpenCL is known to be
+/// unavailable, while preserving any other explicitly chosen backend (e.g. blas/random).
+fn apply_lc0_opencl_fallback_if_needed(extra_options: &mut Vec<EngineOption>, opencl_failed: bool) {
+    if !opencl_failed {
+        return;
+    }
+    if let Some(opt) = extra_options
+        .iter_mut()
+        .find(|o| o.name.eq_ignore_ascii_case("Backend"))
+    {
+        let val = opt.value.trim();
+        if val.is_empty() || val.eq_ignore_ascii_case("opencl") {
+            opt.value = "eigen".to_string();
+        }
+    } else {
+        extra_options.push(EngineOption {
+            name: "Backend".to_string(),
+            value: "eigen".to_string(),
+        });
+    }
+}
+
 fn prepare_lc0_options(
     path: &std::path::Path,
     app: &tauri::AppHandle,
@@ -367,6 +403,8 @@ fn prepare_lc0_options(
     if !is_lc0_path(path) {
         return Ok(());
     }
+
+    apply_lc0_opencl_fallback_if_needed(&mut options.extra_options, is_lc0_opencl_failed());
 
     let current_weights = options
         .extra_options
@@ -533,6 +571,7 @@ pub async fn get_best_moves(
                         "Lc0 failed to start ({}); retrying once with Backend=eigen",
                         err
                     );
+                    mark_lc0_opencl_failed();
                     fallback_attempted = true;
                     force_lc0_eigen_backend(&mut options);
                     continue;
@@ -725,6 +764,7 @@ pub async fn get_best_moves(
                     "Lc0 failed before producing analysis ({}); retrying once with Backend=eigen",
                     reason
                 );
+                mark_lc0_opencl_failed();
                 fallback_attempted = true;
                 force_lc0_eigen_backend(&mut options);
                 continue;
@@ -780,6 +820,14 @@ pub async fn analyze_game(
 
     let path = PathBuf::from(&engine);
     let mut analysis: Vec<MoveAnalysis> = Vec::new();
+
+    let mut prepared_uci_options = EngineOptions {
+        fen: options.fen.clone(),
+        moves: Vec::new(),
+        extra_options: uci_options,
+    };
+    prepare_lc0_options(&path, &app, &mut prepared_uci_options)?;
+    let uci_options = prepared_uci_options.extra_options;
 
     let (mut proc, mut reader) = EngineProcess::new(path).await?;
 
@@ -1072,6 +1120,51 @@ mod tests {
         let fen = Fen::from_position(&Chess::default(), EnPassantMode::Legal);
         let best_moves = parse_uci_attrs(attrs, &fen, &[]).unwrap();
         assert_eq!(best_moves.nodes, 10_400_457_464);
+    }
+
+    #[test]
+    fn parse_uci_attrs_inverts_score_for_black_to_move() {
+        let UciMessage::Info(attrs) =
+            parse_one("info depth 5 nodes 1200 nps 1000 score cp -35 pv e7e5")
+        else {
+            panic!("not an info line");
+        };
+        let fen = Fen::from_position(&Chess::default(), EnPassantMode::Legal);
+        let best_moves = parse_uci_attrs(attrs, &fen, &["e2e4".to_string()]).unwrap();
+        assert_eq!(best_moves.san_moves, vec!["e5"]);
+        assert_eq!(best_moves.score.value, ScoreValue::Cp(35));
+    }
+
+    #[test]
+    fn lc0_opencl_fallback_rewrites_opencl_and_unset_to_eigen() {
+        let mut opts = vec![
+            EngineOption {
+                name: "Backend".to_string(),
+                value: "opencl".to_string(),
+            },
+            EngineOption {
+                name: "MultiPV".to_string(),
+                value: "3".to_string(),
+            },
+        ];
+        apply_lc0_opencl_fallback_if_needed(&mut opts, false);
+        assert_eq!(opts[0].value, "opencl");
+
+        apply_lc0_opencl_fallback_if_needed(&mut opts, true);
+        assert_eq!(opts[0].value, "eigen");
+
+        let mut explicit_other = vec![EngineOption {
+            name: "Backend".to_string(),
+            value: "random".to_string(),
+        }];
+        apply_lc0_opencl_fallback_if_needed(&mut explicit_other, true);
+        assert_eq!(explicit_other[0].value, "random");
+
+        let mut unset: Vec<EngineOption> = Vec::new();
+        apply_lc0_opencl_fallback_if_needed(&mut unset, true);
+        assert_eq!(unset.len(), 1);
+        assert_eq!(unset[0].name, "Backend");
+        assert_eq!(unset[0].value, "eigen");
     }
 }
 

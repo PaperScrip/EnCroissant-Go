@@ -627,10 +627,21 @@ impl GameManager {
         controller.polyglot_max_ply = polyglot_max_ply;
 
         if let PlayerConfig::Engine { path, options, .. } = &config.white {
-            let mut engine = BaseEngine::spawn(PathBuf::from(path)).await?;
+            let path_buf = PathBuf::from(path);
+            let lc0_fallback = crate::chess::is_lc0_path(&path_buf)
+                && crate::chess::is_lc0_opencl_failed();
+            let mut engine = BaseEngine::spawn(path_buf).await?;
             engine.init_uci().await?;
             for opt in options {
                 if opt.name == "UCI_Chess960" {
+                    continue;
+                }
+                if lc0_fallback
+                    && opt.name.eq_ignore_ascii_case("Backend")
+                    && (opt.value.trim().is_empty()
+                        || opt.value.trim().eq_ignore_ascii_case("opencl"))
+                {
+                    engine.set_option(&opt.name, "eigen").await?;
                     continue;
                 }
                 engine.set_option(&opt.name, &opt.value).await?;
@@ -644,10 +655,21 @@ impl GameManager {
         }
 
         if let PlayerConfig::Engine { path, options, .. } = &config.black {
-            let mut engine = BaseEngine::spawn(PathBuf::from(path)).await?;
+            let path_buf = PathBuf::from(path);
+            let lc0_fallback = crate::chess::is_lc0_path(&path_buf)
+                && crate::chess::is_lc0_opencl_failed();
+            let mut engine = BaseEngine::spawn(path_buf).await?;
             engine.init_uci().await?;
             for opt in options {
                 if opt.name == "UCI_Chess960" {
+                    continue;
+                }
+                if lc0_fallback
+                    && opt.name.eq_ignore_ascii_case("Backend")
+                    && (opt.value.trim().is_empty()
+                        || opt.value.trim().eq_ignore_ascii_case("opencl"))
+                {
+                    engine.set_option(&opt.name, "eigen").await?;
                     continue;
                 }
                 engine.set_option(&opt.name, &opt.value).await?;

@@ -24,7 +24,15 @@ use super::{normalize_uci_moves_for_fen, types::GoMode};
 pub const CREATE_NO_WINDOW: u32 = 0x08000000;
 
 const STDERR_RING_CAPACITY: usize = 25;
+const STDERR_SUMMARY_MAX_CHARS: usize = 600;
 const HANDSHAKE_TIMEOUT_SECS: u64 = 20;
+
+/// Returns true for noisy Android dynamic linker warnings (e.g. dlopen probes for libOpenCL.so)
+/// that flood stderr (~900 chars each) and bury the real failure line.
+pub(crate) fn is_linker_noise(line: &str) -> bool {
+    let trimmed = line.trim_start();
+    trimmed.starts_with("WARNING: linker:") || trimmed.contains("WARNING: linker: library")
+}
 
 #[derive(Debug, Clone, Serialize, Type)]
 #[serde(tag = "type", content = "value", rename_all = "camelCase")]
@@ -102,12 +110,14 @@ impl BaseEngine {
             tokio::spawn(async move {
                 let mut stderr_reader = BufReader::new(stderr).lines();
                 while let Ok(Some(line)) = stderr_reader.next_line().await {
-                    error!("Engine stderr: {}", line);
-                    if let Ok(mut buf) = stderr_clone.lock() {
-                        if buf.len() >= STDERR_RING_CAPACITY {
-                            buf.pop_front();
+                    if !is_linker_noise(&line) {
+                        error!("Engine stderr: {}", line);
+                        if let Ok(mut buf) = stderr_clone.lock() {
+                            if buf.len() >= STDERR_RING_CAPACITY {
+                                buf.pop_front();
+                            }
+                            buf.push_back(line.clone());
                         }
-                        buf.push_back(line.clone());
                     }
                     if let Ok(mut log_vec) = logs_clone.lock() {
                         log_vec.push(EngineLog::Engine(format!("[stderr] {}", line)));
@@ -147,18 +157,30 @@ impl BaseEngine {
             .unwrap_or_default()
     }
 
+    pub fn clear_stderr(&self) {
+        if let Ok(mut buf) = self.stderr_lines.lock() {
+            buf.clear();
+        }
+    }
+
     pub fn recent_stderr_summary(&self, max_lines: usize) -> String {
         let lines = self.recent_stderr();
         let non_empty: Vec<&str> = lines
             .iter()
             .map(|s| s.trim())
-            .filter(|s| !s.is_empty())
+            .filter(|s| !s.is_empty() && !is_linker_noise(s))
             .collect();
         if non_empty.is_empty() {
             return String::new();
         }
         let start = non_empty.len().saturating_sub(max_lines);
-        non_empty[start..].join("\n")
+        let joined = non_empty[start..].join("\n");
+        if joined.chars().count() > STDERR_SUMMARY_MAX_CHARS {
+            let truncated: String = joined.chars().take(STDERR_SUMMARY_MAX_CHARS).collect();
+            format!("{}...", truncated)
+        } else {
+            joined
+        }
     }
 
     pub async fn wait_exit_status(&mut self, timeout_ms: u64) -> Option<ExitStatus> {
@@ -212,6 +234,7 @@ impl BaseEngine {
         self.wait_for("uciok").await?;
         self.send("isready").await?;
         self.wait_for("readyok").await?;
+        self.clear_stderr();
         Ok(())
     }
 
@@ -374,5 +397,19 @@ impl BaseEngine {
 impl Drop for BaseEngine {
     fn drop(&mut self) {
         let _ = self.child.start_kill();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_linker_noise;
+
+    #[test]
+    fn filters_android_linker_warnings_only() {
+        assert!(is_linker_noise(
+            r#"WARNING: linker: library "/system/vendor/lib64/libOpenCL.so" needed or dlopened by "liblc0.so" is not accessible"#
+        ));
+        assert!(!is_linker_noise("error: OpenCL error: CL_PLATFORM_NOT_FOUND_KHR"));
+        assert!(!is_linker_noise("Loading weights file from: /data/..."));
     }
 }
