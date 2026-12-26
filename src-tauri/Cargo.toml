@@ -28,6 +28,10 @@ tokio = { version = "1.33", features = ["full"] }
 futures-util = "0.3.24"
 flate2 = "1"
 reqwest = { version = "0.13.5", features = ["stream", "blocking", "json"] }
+# Full Mozilla root certificates (same roots as webpki-roots). reqwest 0.13 only supports
+# rustls-platform-verifier, which panics on Android unless initialised via JNI; passing these
+# roots through `tls_certs_only` makes reqwest use the bundled webpki verifier instead.
+webpki-root-certs = "1.0"
 shakmaty = "0.30.0"
 pgn-reader = "0.29.0"
 aix-chess-compression = { git = "https://github.com/franciscoBSalgueiro/aix", package = "aix-chess-compression" }

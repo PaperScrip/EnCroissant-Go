@@ -20,6 +20,9 @@ import {
   IconTrash,
 } from "@tabler/icons-react";
 import { basename } from "@tauri-apps/api/path";
+import { stat } from "@tauri-apps/plugin-fs";
+import { notifications } from "@mantine/notifications";
+import { IconX } from "@tabler/icons-react";
 import { resolve } from "@tauri-apps/api/path";
 import { info } from "@tauri-apps/plugin-log";
 import { useAtom, useAtomValue } from "jotai";
@@ -27,11 +30,12 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { DatabaseInfo } from "@/bindings";
 import { commands, events } from "@/bindings";
-import { databaseConversionStateAtom, storedDatabasesDirAtom } from "@/state/atoms";
+import { databaseConversionStateAtom } from "@/state/atoms";
 import { downloadChessCom } from "@/utils/chess.com/api";
 import { getDatabases, query_games } from "@/utils/db";
 import { capitalize } from "@/utils/format";
 import { downloadLichess } from "@/utils/lichess/api";
+import { getDatabasesDir } from "@/utils/directories";
 import { unwrap } from "@/utils/unwrap";
 import LichessLogo from "./LichessLogo";
 
@@ -109,10 +113,9 @@ export function AccountCard({
   const [bytes, setBytes] = useState<{ downloaded: number; total: number | null } | null>(null);
   const [phase, setPhase] = useState<"download" | "import">("download");
   const conversionState = useAtomValue(databaseConversionStateAtom);
-  const [databaseDir] = useAtom(storedDatabasesDirAtom);
   const [, setConversionState] = useAtom(databaseConversionStateAtom);
 
-  async function convert(filepath: string, timestamp: number | null) {
+  async function convert(filepath: string, timestamp: number | null, databaseDir: string) {
     info(`converting ${filepath} ${timestamp}`);
     const filename = title + (type === "lichess" ? " Lichess" : " Chess.com");
     const dbPath = await resolve(
@@ -228,38 +231,68 @@ export function AccountCard({
                   setProgress(0);
                   setBytes(null);
                   setPhase("download");
-                  const lastGameDate = database ? await getLastGameDate({ database }) : null;
-                  if (type === "lichess") {
-                    await downloadLichess(
-                      title,
-                      lastGameDate,
-                      total - downloadedGames,
-                      setProgress,
-                      token,
-                    );
-                  } else {
-                    await downloadChessCom(title, lastGameDate);
-                  }
-                  const p = await resolve(databaseDir, `${title}_${type}.pgn`);
-                  setPhase("import");
                   try {
-                    await convert(p, lastGameDate);
-                    const dbPath = p.replace(".pgn", ".duckdb");
-                    await commands.deleteEmptyGames(dbPath);
+                    // Use the same resolved directory for the download and the conversion,
+                    // so they can never disagree when no custom database directory is set.
+                    const databaseDir = await getDatabasesDir();
+                    const lastGameDate = database ? await getLastGameDate({ database }) : null;
+                    if (type === "lichess") {
+                      await downloadLichess(
+                        title,
+                        lastGameDate,
+                        total - downloadedGames,
+                        setProgress,
+                        token,
+                      );
+                    } else {
+                      await downloadChessCom(title, lastGameDate);
+                    }
+                    const p = await resolve(databaseDir, `${title}_${type}.pgn`);
+                    let downloadedSize = 0;
+                    try {
+                      downloadedSize = (await stat(p)).size ?? 0;
+                    } catch {
+                      downloadedSize = 0;
+                    }
+                    if (downloadedSize === 0) {
+                      notifications.show({
+                        title: t("Home.Accounts.DownloadGames"),
+                        message:
+                          lastGameDate === null
+                            ? `No games found to download for this account (${title}).`
+                            : `No new games found to download for this account (${title}).`,
+                        color: "yellow",
+                        icon: <IconX />,
+                      });
+                      return;
+                    }
+                    setPhase("import");
+                    try {
+                      await convert(p, lastGameDate, databaseDir);
+                      const dbPath = p.replace(".pgn", ".duckdb");
+                      await commands.deleteEmptyGames(dbPath);
+                    } finally {
+                      setConversionState((prev) => ({
+                        ...prev,
+                        inProgress: false,
+                        totalGames: 0,
+                        elapsedSeconds: 0,
+                        targetDatabasePath: null,
+                        targetDatabaseTitle: null,
+                        sourceFileName: null,
+                      }));
+                    }
                   } catch (e) {
                     console.error(e);
+                    notifications.show({
+                      title: t("Home.Accounts.DownloadGames"),
+                      message: e instanceof Error ? e.message : String(e),
+                      color: "red",
+                      icon: <IconX />,
+                    });
                   } finally {
-                    setConversionState((prev) => ({
-                      ...prev,
-                      inProgress: false,
-                      totalGames: 0,
-                      elapsedSeconds: 0,
-                      targetDatabasePath: null,
-                      targetDatabaseTitle: null,
-                      sourceFileName: null,
-                    }));
+                    setLoading(false);
                   }
-                  setLoading(false);
                 }}
               >
                 <IconDownload size="1rem" />

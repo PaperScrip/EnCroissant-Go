@@ -26,6 +26,7 @@ import {
 } from "@/utils/lichess/explorer";
 import { countMainPly } from "@/utils/treeReducer";
 import { getDatabasesDir } from "../directories";
+import { unwrap } from "@/utils/unwrap";
 
 const baseURL = "https://lichess.org/api";
 const explorerURL = "https://explorer.lichess.org";
@@ -391,13 +392,17 @@ export async function downloadLichess(
   }
   const path = await resolve(await getDatabasesDir(), `${player}_lichess.pgn`);
 
-  await commands.downloadFile(
+  // Surface download failures instead of silently continuing to convert_pgn
+  // (which would otherwise fail with a misleading "No such file or directory").
+  unwrap(
+    await commands.downloadFile(
     `lichess_${player}`,
     url,
     path,
     token ?? null,
     null,
     games > 0 ? games * 900 : null, // approx. size of a game
+    ),
   );
 }
 

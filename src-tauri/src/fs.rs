@@ -18,6 +18,20 @@ use crate::error::Error;
 use crate::progress::update_progress;
 use crate::AppState;
 
+/// HTTP client that verifies TLS with the bundled Mozilla root certificates instead of
+/// `rustls-platform-verifier` (reqwest 0.13 default), which panics on Android because it is
+/// never initialised with the Android `Context`.
+pub fn http_client() -> Result<Client, Error> {
+    let roots = webpki_root_certs::TLS_SERVER_ROOT_CERTS
+        .iter()
+        .map(|der| reqwest::Certificate::from_der(der.as_ref()))
+        .collect::<Result<Vec<_>, _>>()?;
+    Client::builder()
+        .tls_certs_only(roots)
+        .build()
+        .map_err(|e| Error::Message(format!("Failed to build HTTP client: {e}")))
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn download_file(
@@ -32,7 +46,7 @@ pub async fn download_file(
 ) -> Result<(), Error> {
     let finalize = finalize.unwrap_or(true);
     info!("Downloading file from {}", url);
-    let client = Client::new();
+    let client = http_client()?;
 
     let mut req = client.get(&url);
     // add Bearer if token is present
@@ -41,7 +55,16 @@ pub async fn download_file(
         header_map.insert("Authorization", format!("Bearer {token}").parse().unwrap());
         req = req.headers(header_map);
     }
-    let res = req.send().await?.error_for_status()?;
+    let res = req.send().await.map_err(|e| {
+        Error::Message(format!("Download failed for {url}: {e}"))
+    })?;
+    if !res.status().is_success() {
+        return Err(Error::Message(format!(
+            "Download failed: HTTP {} {} for {url}",
+            res.status().as_u16(),
+            res.status().canonical_reason().unwrap_or("")
+        )));
+    }
     let total_size = if let Some(total_size) = total_size {
         Some(total_size as u64)
     } else {
