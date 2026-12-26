@@ -20,7 +20,6 @@ import {
   IconTrash,
 } from "@tabler/icons-react";
 import { basename } from "@tauri-apps/api/path";
-import { stat } from "@tauri-apps/plugin-fs";
 import { notifications } from "@mantine/notifications";
 import { IconX } from "@tabler/icons-react";
 import { resolve } from "@tauri-apps/api/path";
@@ -248,12 +247,19 @@ export function AccountCard({
                       await downloadChessCom(title, lastGameDate);
                     }
                     const p = await resolve(databaseDir, `${title}_${type}.pgn`);
-                    let downloadedSize = 0;
-                    try {
-                      downloadedSize = (await stat(p)).size ?? 0;
-                    } catch {
-                      downloadedSize = 0;
+                    // Do not use plugin-fs `stat`: neither `fs:default` nor `fs:write-all`
+                    // grants `allow-stat`, so the call is rejected by the ACL and the
+                    // catch used to treat a successful download as an empty file.
+                    // `get_file_size` is an app command backed by std::fs::metadata.
+                    const sizeResult = await commands.getFileSize(p);
+                    if (sizeResult.status === "error") {
+                      throw new Error(
+                        typeof sizeResult.error === "string"
+                          ? sizeResult.error
+                          : String(sizeResult.error),
+                      );
                     }
+                    const downloadedSize = sizeResult.data ?? 0;
                     if (downloadedSize === 0) {
                       notifications.show({
                         title: t("Home.Accounts.DownloadGames"),
