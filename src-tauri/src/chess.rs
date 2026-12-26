@@ -18,6 +18,7 @@ use shakmaty::{
     Position, Role,
 };
 use specta::Type;
+use tauri::Manager;
 use tauri_specta::Event;
 use tokio::sync::Mutex;
 use vampirc_uci::{
@@ -47,6 +48,7 @@ pub struct EngineProcess {
     running: bool,
     real_multipv: u16,
     start: Instant,
+    killed_by_user: bool,
 }
 
 impl EngineProcess {
@@ -67,6 +69,7 @@ impl EngineProcess {
                 go_mode: GoMode::Infinite,
                 running: false,
                 start: Instant::now(),
+                killed_by_user: false,
             },
             reader,
         ))
@@ -142,12 +145,14 @@ impl EngineProcess {
     }
 
     async fn kill(&mut self) -> Result<(), Error> {
-        self.base.quit().await?;
+        self.killed_by_user = true;
+        let _ = self.base.quit().await;
         self.running = false;
         Ok(())
     }
 
     pub fn kill_sync(&mut self) {
+        self.killed_by_user = true;
         self.base.kill_sync();
     }
 }
@@ -320,6 +325,127 @@ pub async fn get_engine_logs(
     }
 }
 
+const LC0_BUNDLED_WEIGHTS_NAME: &str = "128x10.T17.6-swa-20000.pb.gz";
+const LC0_FIRST_OUTPUT_TIMEOUT_SECS: u64 = 25;
+
+fn is_lc0_path(path: &std::path::Path) -> bool {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .map(|n| n.to_ascii_lowercase().contains("lc0"))
+        .unwrap_or(false)
+}
+
+fn is_lc0_forced_eigen(options: &EngineOptions) -> bool {
+    options
+        .extra_options
+        .iter()
+        .find(|o| o.name.eq_ignore_ascii_case("Backend"))
+        .map(|o| o.value.trim().eq_ignore_ascii_case("eigen"))
+        .unwrap_or(false)
+}
+
+fn force_lc0_eigen_backend(options: &mut EngineOptions) {
+    if let Some(opt) = options
+        .extra_options
+        .iter_mut()
+        .find(|o| o.name.eq_ignore_ascii_case("Backend"))
+    {
+        opt.value = "eigen".to_string();
+    } else {
+        options.extra_options.push(EngineOption {
+            name: "Backend".to_string(),
+            value: "eigen".to_string(),
+        });
+    }
+}
+
+fn prepare_lc0_options(
+    path: &std::path::Path,
+    app: &tauri::AppHandle,
+    options: &mut EngineOptions,
+) -> Result<(), Error> {
+    if !is_lc0_path(path) {
+        return Ok(());
+    }
+
+    let current_weights = options
+        .extra_options
+        .iter()
+        .find(|o| o.name.eq_ignore_ascii_case("WeightsFile"))
+        .map(|o| o.value.trim().to_string())
+        .unwrap_or_default();
+
+    if !current_weights.is_empty() && std::path::Path::new(&current_weights).is_file() {
+        return Ok(());
+    }
+
+    let app_data_dir = app.path().app_data_dir().ok().or_else(|| {
+        #[cfg(target_os = "android")]
+        {
+            crate::ANDROID_APP_DATA_DIR.get().cloned()
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            None
+        }
+    });
+
+    let candidate = app_data_dir.map(|dir| {
+        dir.join("engines")
+            .join("weights")
+            .join(LC0_BUNDLED_WEIGHTS_NAME)
+    });
+
+    if let Some(ref cand) = candidate {
+        if cand.is_file() {
+            let cand_str = cand.to_string_lossy().to_string();
+            info!("Auto-substituted Lc0 WeightsFile: {}", cand_str);
+            if let Some(opt) = options
+                .extra_options
+                .iter_mut()
+                .find(|o| o.name.eq_ignore_ascii_case("WeightsFile"))
+            {
+                opt.value = cand_str;
+            } else {
+                options.extra_options.push(EngineOption {
+                    name: "WeightsFile".to_string(),
+                    value: cand_str,
+                });
+            }
+            return Ok(());
+        }
+    }
+
+    let configured_desc = if current_weights.is_empty() {
+        "<unset>".to_string()
+    } else {
+        current_weights
+    };
+    let candidate_desc = candidate
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|| "<unknown appDataDir>".to_string());
+    Err(Error::Message(format!(
+        "Lc0 weights file not found: {} (checked {})",
+        configured_desc, candidate_desc
+    )))
+}
+
+fn format_engine_failure(
+    reason: &str,
+    status: Option<std::process::ExitStatus>,
+    stderr: &str,
+) -> String {
+    let mut msg = match status {
+        Some(s) => format!("{} ({})", reason, BaseEngine::format_exit_status(Some(s))),
+        None => reason.to_string(),
+    };
+    if !stderr.is_empty() {
+        msg.push_str("\nstderr:\n");
+        msg.push_str(stderr);
+    }
+    msg
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn get_best_moves(
@@ -339,125 +465,275 @@ pub async fn get_best_moves(
     if let Err(e) = setup_validation {
         warn!("Invalid position for engine: {:?}", e);
         if let Some(process) = state.engine_processes.get(&key) {
-            process.lock().await.stop().await?;
+            let _ = process.lock().await.stop().await;
         }
         return Ok(None);
     }
+
+    let mut options = options;
+    prepare_lc0_options(&path, &app, &mut options)?;
 
     if state.engine_processes.contains_key(&key) {
+        let mut reuse_failed = false;
         {
-            let process = state.engine_processes.get_mut(&key).unwrap();
-            let mut process = process.lock().await;
-            if options == process.options && go_mode == process.go_mode && process.running {
-                return Ok(Some((
-                    process.last_progress,
-                    process.last_best_moves.clone(),
-                )));
+            if let Some(process) = state.engine_processes.get(&key) {
+                let mut process = process.lock().await;
+                if options == process.options && go_mode == process.go_mode && process.running {
+                    return Ok(Some((
+                        process.last_progress,
+                        process.last_best_moves.clone(),
+                    )));
+                }
+                if process.stop().await.is_err() {
+                    reuse_failed = true;
+                }
+            } else {
+                reuse_failed = true;
             }
-            process.stop().await?;
         }
-        // give time for engine to stop and process previous lines
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        {
-            let process = state.engine_processes.get_mut(&key).unwrap();
-            let mut process = process.lock().await;
-            process.set_options(options.clone()).await?;
-            process.go(&go_mode).await?;
+        if !reuse_failed {
+            // give time for engine to stop and process previous lines
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            if let Some(process) = state.engine_processes.get(&key) {
+                let mut process = process.lock().await;
+                if process.set_options(options.clone()).await.is_err()
+                    || process.go(&go_mode).await.is_err()
+                {
+                    reuse_failed = true;
+                } else {
+                    return Ok(None);
+                }
+            } else {
+                reuse_failed = true;
+            }
         }
-        return Ok(None);
+        if reuse_failed {
+            warn!("Existing engine process unresponsive; respawning: tab={}, engine={}", tab, engine);
+            state.engine_processes.remove(&key);
+        }
     }
 
-    let (mut process, mut reader) = EngineProcess::new(path).await?;
-    process.set_options(options.clone()).await?;
-    process.go(&go_mode).await?;
+    let is_lc0 = is_lc0_path(&path);
+    let mut fallback_attempted = is_lc0_forced_eigen(&options);
 
-    let process = Arc::new(Mutex::new(process));
+    loop {
+        let spawn_res: Result<(EngineProcess, EngineReader), Error> = async {
+            let (mut process, reader) = EngineProcess::new(path.clone()).await?;
+            process.set_options(options.clone()).await?;
+            process.go(&go_mode).await?;
+            Ok((process, reader))
+        }
+        .await;
 
-    state.engine_processes.insert(key.clone(), process.clone());
+        let (process, mut reader) = match spawn_res {
+            Ok(pair) => pair,
+            Err(err) => {
+                if is_lc0 && !fallback_attempted {
+                    warn!(
+                        "Lc0 failed to start ({}); retrying once with Backend=eigen",
+                        err
+                    );
+                    fallback_attempted = true;
+                    force_lc0_eigen_backend(&mut options);
+                    continue;
+                }
+                return Err(err);
+            }
+        };
 
-    let lim = RateLimiter::direct(Quota::per_second(nonzero!(5u32)));
+        let process = Arc::new(Mutex::new(process));
+        state.engine_processes.insert(key.clone(), process.clone());
 
-    while let Some(line) = reader.next_line().await? {
-        let mut proc = process.lock().await;
-        match parse_one(&line) {
-            UciMessage::Info(attrs) => {
-                match parse_uci_attrs(attrs, &proc.options.fen.parse()?, &proc.options.moves) {
-                    Ok(best_moves) => {
-                        if best_moves.score.lower_bound == Some(true)
-                            || best_moves.score.upper_bound == Some(true)
-                        {
-                            continue;
-                        }
-                        let multipv = best_moves.multipv;
-                        let cur_depth = best_moves.depth;
-                        let cur_nodes = best_moves.nodes;
-                        if multipv as usize == proc.best_moves.len() + 1 {
-                            proc.best_moves.push(best_moves);
-                            if multipv == proc.real_multipv {
-                                if proc.best_moves.iter().all(|x| x.depth == cur_depth)
-                                    && cur_depth >= proc.last_depth
-                                {
-                                    let progress = match proc.go_mode {
-                                        GoMode::Depth(depth) => {
-                                            (cur_depth as f64 / depth as f64) * 100.0
-                                        }
-                                        GoMode::Time(time) => {
-                                            (proc.start.elapsed().as_millis() as f64 / time as f64)
-                                                * 100.0
-                                        }
-                                        GoMode::Nodes(nodes) => {
-                                            (cur_nodes as f64 / nodes as f64) * 100.0
-                                        }
-                                        GoMode::PlayersTime(_) => 99.99,
-                                        GoMode::Infinite => 99.99,
-                                    };
-                                    proc.last_depth = cur_depth;
-                                    proc.last_best_moves = proc.best_moves.clone();
-                                    proc.last_progress = progress as f32;
-                                    if lim.check().is_ok() {
-                                        BestMovesPayload {
-                                            best_lines: proc.best_moves.clone(),
-                                            engine: id.clone(),
-                                            tab: tab.clone(),
-                                            fen: proc.options.fen.clone(),
-                                            moves: proc.options.moves.clone(),
-                                            progress,
-                                        }
-                                        .emit(&app)?;
-                                    }
+        let lim = RateLimiter::direct(Quota::per_second(nonzero!(5u32)));
+        let mut received_search_output = false;
+        let mut startup_deadline =
+            Instant::now() + std::time::Duration::from_secs(LC0_FIRST_OUTPUT_TIMEOUT_SECS);
+        let mut failure_reason: Option<String> = None;
+
+        loop {
+            let next_line_res = if is_lc0 && !received_search_output {
+                let is_running = process.lock().await.running;
+                if is_running {
+                    let remaining = startup_deadline.saturating_duration_since(Instant::now());
+                    if remaining.is_zero() {
+                        Err(())
+                    } else {
+                        match tokio::time::timeout(remaining, reader.next_line()).await {
+                            Ok(res) => Ok(res),
+                            Err(_) => {
+                                if process.lock().await.running {
+                                    Err(())
+                                } else {
+                                    startup_deadline = Instant::now()
+                                        + std::time::Duration::from_secs(
+                                            LC0_FIRST_OUTPUT_TIMEOUT_SECS,
+                                        );
+                                    continue;
                                 }
-                                proc.best_moves.clear();
                             }
                         }
                     }
-                    Err(e) => match e {
-                        Error::NoMovesFound => {}
-                        _ => {
-                            warn!("Failed to parse info line: {}, error: {:?}", line, e);
+                } else {
+                    let res = reader.next_line().await;
+                    startup_deadline = Instant::now()
+                        + std::time::Duration::from_secs(LC0_FIRST_OUTPUT_TIMEOUT_SECS);
+                    Ok(res)
+                }
+            } else {
+                Ok(reader.next_line().await)
+            };
+
+            let line = match next_line_res {
+                Err(()) => {
+                    let mut proc = process.lock().await;
+                    proc.kill_sync();
+                    let stderr = proc.base.recent_stderr_summary(8);
+                    failure_reason = Some(format_engine_failure(
+                        &format!(
+                            "Lc0 timed out after {}s without producing analysis output",
+                            LC0_FIRST_OUTPUT_TIMEOUT_SECS
+                        ),
+                        None,
+                        &stderr,
+                    ));
+                    break;
+                }
+                Ok(Err(io_err)) => {
+                    let mut proc = process.lock().await;
+                    if proc.killed_by_user {
+                        break;
+                    }
+                    let status = proc.base.wait_exit_status(300).await;
+                    let stderr = proc.base.recent_stderr_summary(8);
+                    failure_reason = Some(format_engine_failure(
+                        &format!("Engine stdout read error: {}", io_err),
+                        status,
+                        &stderr,
+                    ));
+                    break;
+                }
+                Ok(Ok(None)) => {
+                    let mut proc = process.lock().await;
+                    if proc.killed_by_user {
+                        break;
+                    }
+                    let status = proc.base.wait_exit_status(300).await;
+                    let stderr = proc.base.recent_stderr_summary(8);
+                    let unexpected =
+                        !received_search_output || status.map(|s| !s.success()).unwrap_or(true);
+                    if unexpected {
+                        failure_reason = Some(format_engine_failure(
+                            "Engine exited unexpectedly",
+                            status,
+                            &stderr,
+                        ));
+                    }
+                    break;
+                }
+                Ok(Ok(Some(line))) => line,
+            };
+
+            let mut proc = process.lock().await;
+            match parse_one(&line) {
+                UciMessage::Info(attrs) => {
+                    match parse_uci_attrs(attrs, &proc.options.fen.parse()?, &proc.options.moves) {
+                        Ok(best_moves) => {
+                            received_search_output = true;
+                            if best_moves.score.lower_bound == Some(true)
+                                || best_moves.score.upper_bound == Some(true)
+                            {
+                                continue;
+                            }
+                            let multipv = best_moves.multipv;
+                            let cur_depth = best_moves.depth;
+                            let cur_nodes = best_moves.nodes;
+                            if multipv as usize == proc.best_moves.len() + 1 {
+                                proc.best_moves.push(best_moves);
+                                if multipv == proc.real_multipv {
+                                    if proc.best_moves.iter().all(|x| x.depth == cur_depth)
+                                        && cur_depth >= proc.last_depth
+                                    {
+                                        let progress = match proc.go_mode {
+                                            GoMode::Depth(depth) => {
+                                                (cur_depth as f64 / depth as f64) * 100.0
+                                            }
+                                            GoMode::Time(time) => {
+                                                (proc.start.elapsed().as_millis() as f64
+                                                    / time as f64)
+                                                    * 100.0
+                                            }
+                                            GoMode::Nodes(nodes) => {
+                                                (cur_nodes as f64 / nodes as f64) * 100.0
+                                            }
+                                            GoMode::PlayersTime(_) => 99.99,
+                                            GoMode::Infinite => 99.99,
+                                        };
+                                        proc.last_depth = cur_depth;
+                                        proc.last_best_moves = proc.best_moves.clone();
+                                        proc.last_progress = progress as f32;
+                                        if lim.check().is_ok() {
+                                            BestMovesPayload {
+                                                best_lines: proc.best_moves.clone(),
+                                                engine: id.clone(),
+                                                tab: tab.clone(),
+                                                fen: proc.options.fen.clone(),
+                                                moves: proc.options.moves.clone(),
+                                                progress,
+                                            }
+                                            .emit(&app)?;
+                                        }
+                                    }
+                                    proc.best_moves.clear();
+                                }
+                            }
                         }
-                    },
+                        Err(e) => match e {
+                            Error::NoMovesFound => {}
+                            _ => {
+                                warn!("Failed to parse info line: {}, error: {:?}", line, e);
+                            }
+                        },
+                    }
                 }
-            }
-            UciMessage::BestMove { .. } => {
-                BestMovesPayload {
-                    best_lines: proc.last_best_moves.clone(),
-                    engine: id.clone(),
-                    tab: tab.clone(),
-                    fen: proc.options.fen.clone(),
-                    moves: proc.options.moves.clone(),
-                    progress: 100.0,
+                UciMessage::BestMove { .. } => {
+                    received_search_output = true;
+                    BestMovesPayload {
+                        best_lines: proc.last_best_moves.clone(),
+                        engine: id.clone(),
+                        tab: tab.clone(),
+                        fen: proc.options.fen.clone(),
+                        moves: proc.options.moves.clone(),
+                        progress: 100.0,
+                    }
+                    .emit(&app)?;
+                    proc.last_progress = 100.0;
+                    proc.running = false;
                 }
-                .emit(&app)?;
-                proc.last_progress = 100.0;
-                proc.running = false;
+                _ => {}
             }
-            _ => {}
+            proc.base.log_engine(&line);
         }
-        proc.base.log_engine(&line);
+
+        info!("Engine process finished: tab: {}, engine: {}", tab, engine);
+        state
+            .engine_processes
+            .remove_if(&key, |_, v| Arc::ptr_eq(v, &process));
+
+        if let Some(reason) = failure_reason {
+            if is_lc0 && !received_search_output && !fallback_attempted {
+                warn!(
+                    "Lc0 failed before producing analysis ({}); retrying once with Backend=eigen",
+                    reason
+                );
+                fallback_attempted = true;
+                force_lc0_eigen_backend(&mut options);
+                continue;
+            }
+            return Err(Error::Message(reason));
+        }
+
+        return Ok(None);
     }
-    info!("Engine process finished: tab: {}, engine: {}", tab, engine);
-    state.engine_processes.remove(&key);
-    Ok(None)
 }
 
 #[derive(Serialize, Debug, Default, Type)]

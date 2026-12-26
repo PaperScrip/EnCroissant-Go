@@ -604,6 +604,11 @@ export const engineProgressFamily = atomFamily(
     (a, b) => a.tab === b.tab && a.engine === b.engine,
 );
 
+export const engineErrorFamily = atomFamily(
+    ({ tab: _tab, engine: _engine }: { tab: string; engine: string }) => atom<string | null>(null),
+    (a, b) => a.tab === b.tab && a.engine === b.engine,
+);
+
 // returns the best moves of each engine for the current position
 export const bestMovesFamily = atomFamily(
     ({ fen, gameMoves }: { fen: string; gameMoves: string[] }) =>

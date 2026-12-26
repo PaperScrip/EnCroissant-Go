@@ -33,6 +33,7 @@ import {
   activeTabAtom,
   currentDetachedEngineAtom,
   currentThreatAtom,
+  engineErrorFamily,
   engineMovesFamily,
   engineProgressFamily,
   enginesAtom,
@@ -77,6 +78,7 @@ function BestMovesComponent({
   const activeTab = useAtomValue(activeTabAtom);
   const ev = useAtomValue(engineMovesFamily({ engine: engine.id, tab: activeTab! }));
   const progress = useAtomValue(engineProgressFamily({ engine: engine.id, tab: activeTab! }));
+  const engineError = useAtomValue(engineErrorFamily({ engine: engine.id, tab: activeTab! }));
   const [, setEngines] = useAtom(enginesAtom);
   const [settings, setSettings2] = useAtom(
     tabEngineSettingsFamily({
@@ -181,6 +183,7 @@ function BestMovesComponent({
             enabled={settings.enabled}
             progress={progress}
             error={error}
+            engineError={engineError}
           />
         </Accordion.Control>
         <ActionIcon.Group className={classes.actions}>
@@ -239,11 +242,11 @@ function BestMovesComponent({
       </Collapse>
 
       <Progress
-        value={isGameOver ? 0 : progress}
-        animated={progress < 100 && settings.enabled && !isGameOver}
+        value={isGameOver || engineError ? 0 : progress}
+        animated={progress < 100 && settings.enabled && !isGameOver && !engineError}
         size="xs"
-        striped={progress < 100 && !settings.enabled}
-        color={id < 4 ? arrowColors[id].strong : theme.primaryColor}
+        striped={progress < 100 && !settings.enabled && !engineError}
+        color={engineError ? "red" : id < 4 ? arrowColors[id].strong : theme.primaryColor}
       />
       <Accordion.Panel pos="relative">
         <Table>
@@ -275,8 +278,38 @@ function BestMovesComponent({
                 </Table.Td>
               </Table.Tr>
             )}
+            {!isGameOver && !error && engineError && (
+              <Table.Tr>
+                <Table.Td>
+                  <Box
+                    p="xs"
+                    style={{
+                      backgroundColor: "rgba(224, 49, 49, 0.12)",
+                      border: "1px solid rgba(224, 49, 49, 0.45)",
+                      borderRadius: "var(--mantine-radius-sm)",
+                      maxHeight: 120,
+                      overflowY: "auto",
+                    }}
+                  >
+                    <Text
+                      size="xs"
+                      c="red"
+                      fw={600}
+                      style={{
+                        whiteSpace: "pre-wrap",
+                        wordBreak: "break-word",
+                        fontFamily: "var(--mantine-font-family-monospace)",
+                      }}
+                    >
+                      {engineError}
+                    </Text>
+                  </Box>
+                </Table.Td>
+              </Table.Tr>
+            )}
             {!isGameOver &&
               !error &&
+              !engineError &&
               !engineVariations &&
               (settings.enabled ? (
                 [...Array(settings.settings.find((s) => s.name === "MultiPV")?.value ?? 1)].map(
@@ -329,6 +362,7 @@ function EngineTop({
   enabled,
   progress,
   error,
+  engineError,
 }: {
   name: string;
   engineVariations: BestMoves[] | undefined;
@@ -336,10 +370,11 @@ function EngineTop({
   enabled: boolean;
   progress: number;
   error: any;
+  engineError: string | null;
 }) {
   const { t } = useTranslation();
   const best = !isGameOver && !error ? engineVariations?.[0] : undefined;
-  const loading = enabled && !isGameOver && !error && !engineVariations;
+  const loading = enabled && !isGameOver && !error && !engineError && !engineVariations;
 
   return (
     <div className={classes.summary}>
@@ -366,6 +401,10 @@ function EngineTop({
               </Tooltip>
             )}
           </div>
+        ) : engineError ? (
+          <Text component="span" size="xs" c="red" fw={600} className={classes.stats} truncate>
+            Error
+          </Text>
         ) : loading ? (
           <Text component="span" size="xs" c="dimmed" className={classes.stats} truncate>
             {t("Common.Loading")}

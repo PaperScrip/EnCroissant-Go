@@ -11,6 +11,9 @@
         android:theme="@style/Theme.en_croissant"
         android:usesCleartextTraffic="${usesCleartextTraffic}"
         android:extractNativeLibs="true">
+        <uses-native-library
+            android:name="libOpenCL.so"
+            android:required="false" />
         <activity
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode"
             android:launchMode="singleTask"

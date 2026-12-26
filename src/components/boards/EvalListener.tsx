@@ -10,6 +10,7 @@ import { type EngineOptions, events, type GoMode } from "@/bindings";
 import {
   activeTabAtom,
   currentThreatAtom,
+  engineErrorFamily,
   engineMovesFamily,
   engineProgressFamily,
   enginesAtom,
@@ -126,6 +127,7 @@ function EngineListener({
   const activeTab = useAtomValue(activeTabAtom);
 
   const [, setProgress] = useAtom(engineProgressFamily({ engine: engine.id, tab: activeTab! }));
+  const [, setEngineError] = useAtom(engineErrorFamily({ engine: engine.id, tab: activeTab! }));
 
   const [, setEngineVariation] = useAtom(engineMovesFamily({ engine: engine.id, tab: activeTab! }));
   const [settings] = useAtom(
@@ -153,6 +155,7 @@ function EngineListener({
           if (ev.length === 0) {
             return;
           }
+          setEngineError(null);
           setEngineVariation((prev) => {
             const newMap = new Map(prev);
             newMap.set(`${searchingFen}:${searchingMoves.join(",")}`, ev);
@@ -210,9 +213,10 @@ function EngineListener({
       if (settings.enabled) {
         if (isGameOver) {
           if (engine.type === "local") {
-            stopEngine(engine, activeTab!);
+            stopEngine(engine, activeTab!).catch(() => {});
           }
         } else {
+          setEngineError(null);
           const options =
             settings.settings?.map((s) => ({
               name: s.name,
@@ -222,21 +226,29 @@ function EngineListener({
             moves: searchingMoves,
             fen: searchingFen,
             extraOptions: options,
-          }).then((moves) => {
-            if (moves) {
-              const [progress, bestMoves] = moves;
-              setEngineVariation((prev) => {
-                const newMap = new Map(prev);
-                newMap.set(`${searchingFen}:${searchingMoves.join(",")}`, bestMoves);
-                return newMap;
-              });
-              setProgress(progress);
-            }
-          });
+          })
+            .then((moves) => {
+              if (moves) {
+                const [progress, bestMoves] = moves;
+                setEngineError(null);
+                setEngineVariation((prev) => {
+                  const newMap = new Map(prev);
+                  newMap.set(`${searchingFen}:${searchingMoves.join(",")}`, bestMoves);
+                  return newMap;
+                });
+                setProgress(progress);
+              }
+            })
+            .catch((err: unknown) => {
+              const message = err instanceof Error ? err.message : String(err);
+              setEngineError(message || "Engine failed");
+              setProgress(0);
+            });
         }
       } else {
+        setEngineError(null);
         if (engine.type === "local") {
-          stopEngine(engine, activeTab!);
+          stopEngine(engine, activeTab!).catch(() => {});
         }
       }
     },
@@ -251,6 +263,8 @@ function EngineListener({
       activeTab,
       getBestMoves,
       setEngineVariation,
+      setEngineError,
+      setProgress,
       engine,
     ],
   );

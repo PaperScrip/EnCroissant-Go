@@ -1,4 +1,11 @@
-use std::{fmt::Display, path::PathBuf, process::Stdio};
+use std::{
+    collections::VecDeque,
+    fmt::Display,
+    path::PathBuf,
+    process::{ExitStatus, Stdio},
+    sync::{Arc, Mutex as StdMutex},
+    time::{Duration, Instant},
+};
 
 use log::error;
 use serde::Serialize;
@@ -16,6 +23,9 @@ use super::{normalize_uci_moves_for_fen, types::GoMode};
 #[cfg(target_os = "windows")]
 pub const CREATE_NO_WINDOW: u32 = 0x08000000;
 
+const STDERR_RING_CAPACITY: usize = 25;
+const HANDSHAKE_TIMEOUT_SECS: u64 = 20;
+
 #[derive(Debug, Clone, Serialize, Type)]
 #[serde(tag = "type", content = "value", rename_all = "camelCase")]
 pub enum EngineLog {
@@ -30,7 +40,8 @@ pub struct BaseEngine {
     pub reader: Option<EngineReader>,
     #[allow(dead_code)]
     child: Child,
-    logs: Vec<EngineLog>,
+    logs: Arc<StdMutex<Vec<EngineLog>>>,
+    stderr_lines: Arc<StdMutex<VecDeque<String>>>,
 }
 
 impl BaseEngine {
@@ -82,11 +93,25 @@ impl BaseEngine {
         let stdout = child.stdout.take().ok_or(Error::NoStdout)?;
         let reader = BufReader::new(stdout).lines();
 
+        let logs = Arc::new(StdMutex::new(Vec::new()));
+        let stderr_lines = Arc::new(StdMutex::new(VecDeque::with_capacity(STDERR_RING_CAPACITY)));
+
         if let Some(stderr) = child.stderr.take() {
+            let logs_clone = Arc::clone(&logs);
+            let stderr_clone = Arc::clone(&stderr_lines);
             tokio::spawn(async move {
                 let mut stderr_reader = BufReader::new(stderr).lines();
                 while let Ok(Some(line)) = stderr_reader.next_line().await {
                     error!("Engine stderr: {}", line);
+                    if let Ok(mut buf) = stderr_clone.lock() {
+                        if buf.len() >= STDERR_RING_CAPACITY {
+                            buf.pop_front();
+                        }
+                        buf.push_back(line.clone());
+                    }
+                    if let Ok(mut log_vec) = logs_clone.lock() {
+                        log_vec.push(EngineLog::Engine(format!("[stderr] {}", line)));
+                    }
                 }
             });
         }
@@ -95,7 +120,8 @@ impl BaseEngine {
             stdin,
             reader: Some(reader),
             child,
-            logs: Vec::new(),
+            logs,
+            stderr_lines,
         })
     }
 
@@ -108,15 +134,77 @@ impl BaseEngine {
     }
 
     pub fn get_logs(&self) -> Vec<EngineLog> {
-        self.logs.clone()
+        self.logs
+            .lock()
+            .map(|guard| guard.clone())
+            .unwrap_or_default()
+    }
+
+    pub fn recent_stderr(&self) -> Vec<String> {
+        self.stderr_lines
+            .lock()
+            .map(|guard| guard.iter().cloned().collect())
+            .unwrap_or_default()
+    }
+
+    pub fn recent_stderr_summary(&self, max_lines: usize) -> String {
+        let lines = self.recent_stderr();
+        let non_empty: Vec<&str> = lines
+            .iter()
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .collect();
+        if non_empty.is_empty() {
+            return String::new();
+        }
+        let start = non_empty.len().saturating_sub(max_lines);
+        non_empty[start..].join("\n")
+    }
+
+    pub async fn wait_exit_status(&mut self, timeout_ms: u64) -> Option<ExitStatus> {
+        if let Ok(Some(status)) = self.child.try_wait() {
+            // Give stderr reader a brief moment to flush remaining buffered lines.
+            tokio::time::sleep(Duration::from_millis(40)).await;
+            return Some(status);
+        }
+        match tokio::time::timeout(Duration::from_millis(timeout_ms), self.child.wait()).await {
+            Ok(Ok(status)) => {
+                tokio::time::sleep(Duration::from_millis(40)).await;
+                Some(status)
+            }
+            _ => None,
+        }
+    }
+
+    pub fn format_exit_status(status: Option<ExitStatus>) -> String {
+        match status {
+            Some(s) => {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::process::ExitStatusExt;
+                    if let Some(sig) = s.signal() {
+                        return format!("killed by signal {}", sig);
+                    }
+                }
+                match s.code() {
+                    Some(code) => format!("exit code {}", code),
+                    None => s.to_string(),
+                }
+            }
+            None => "process exited (status unavailable)".to_string(),
+        }
     }
 
     fn log_gui(&mut self, cmd: &str) {
-        self.logs.push(EngineLog::Gui(format!("{}\n", cmd)));
+        if let Ok(mut guard) = self.logs.lock() {
+            guard.push(EngineLog::Gui(format!("{}\n", cmd)));
+        }
     }
 
     pub fn log_engine(&mut self, line: &str) {
-        self.logs.push(EngineLog::Engine(line.to_string()));
+        if let Ok(mut guard) = self.logs.lock() {
+            guard.push(EngineLog::Engine(line.to_string()));
+        }
     }
 
     pub async fn init_uci(&mut self) -> Result<(), Error> {
@@ -135,15 +223,85 @@ impl BaseEngine {
     }
 
     pub async fn wait_for(&mut self, expected: &str) -> Result<(), Error> {
+        self.wait_for_timeout(expected, Duration::from_secs(HANDSHAKE_TIMEOUT_SECS))
+            .await
+    }
+
+    pub async fn wait_for_timeout(
+        &mut self,
+        expected: &str,
+        timeout: Duration,
+    ) -> Result<(), Error> {
+        let deadline = Instant::now() + timeout;
         loop {
-            let line = {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                let stderr = self.recent_stderr_summary(8);
+                let suffix = if stderr.is_empty() {
+                    String::new()
+                } else {
+                    format!("\nstderr:\n{}", stderr)
+                };
+                return Err(Error::Message(format!(
+                    "Engine timed out waiting for '{}' after {}s{}",
+                    expected,
+                    timeout.as_secs(),
+                    suffix
+                )));
+            }
+            let next = {
                 let reader = self.reader.as_mut().ok_or(Error::EngineDisconnected)?;
-                reader.next_line().await?
+                tokio::time::timeout(remaining, reader.next_line()).await
+            };
+            let line = match next {
+                Ok(Ok(line)) => line,
+                Ok(Err(err)) => {
+                    let status = self.wait_exit_status(200).await;
+                    let stderr = self.recent_stderr_summary(8);
+                    let suffix = if stderr.is_empty() {
+                        String::new()
+                    } else {
+                        format!("\nstderr:\n{}", stderr)
+                    };
+                    return Err(Error::Message(format!(
+                        "Engine I/O error waiting for '{}': {} ({}){}",
+                        expected,
+                        err,
+                        Self::format_exit_status(status),
+                        suffix
+                    )));
+                }
+                Err(_) => {
+                    let stderr = self.recent_stderr_summary(8);
+                    let suffix = if stderr.is_empty() {
+                        String::new()
+                    } else {
+                        format!("\nstderr:\n{}", stderr)
+                    };
+                    return Err(Error::Message(format!(
+                        "Engine timed out waiting for '{}' after {}s{}",
+                        expected,
+                        timeout.as_secs(),
+                        suffix
+                    )));
+                }
             };
             let Some(line) = line else {
-                return Err(Error::EngineDisconnected);
+                let status = self.wait_exit_status(300).await;
+                let stderr = self.recent_stderr_summary(8);
+                let suffix = if stderr.is_empty() {
+                    String::new()
+                } else {
+                    format!("\nstderr:\n{}", stderr)
+                };
+                return Err(Error::Message(format!(
+                    "Engine exited before '{}' ({}){}",
+                    expected,
+                    Self::format_exit_status(status),
+                    suffix
+                )));
             };
-            self.logs.push(EngineLog::Engine(line.clone()));
+            self.log_engine(&line);
             if line.starts_with(expected) {
                 return Ok(());
             }
@@ -182,14 +340,30 @@ impl BaseEngine {
     }
 
     pub async fn wait_for_bestmove(&mut self) -> Result<String, Error> {
-        let reader = self.reader.as_mut().ok_or(Error::EngineDisconnected)?;
-        while let Some(line) = reader.next_line().await? {
-            self.logs.push(EngineLog::Engine(line.clone()));
+        loop {
+            let line = {
+                let reader = self.reader.as_mut().ok_or(Error::EngineDisconnected)?;
+                reader.next_line().await?
+            };
+            let Some(line) = line else {
+                let status = self.wait_exit_status(300).await;
+                let stderr = self.recent_stderr_summary(8);
+                let suffix = if stderr.is_empty() {
+                    String::new()
+                } else {
+                    format!("\nstderr:\n{}", stderr)
+                };
+                return Err(Error::Message(format!(
+                    "Engine exited before bestmove ({}){}",
+                    Self::format_exit_status(status),
+                    suffix
+                )));
+            };
+            self.log_engine(&line);
             if let UciMessage::BestMove { best_move, .. } = vampirc_uci::parse_one(&line) {
                 return Ok(best_move.to_string());
             }
         }
-        Err(Error::EngineDisconnected)
     }
 
     pub fn kill_sync(&mut self) {
