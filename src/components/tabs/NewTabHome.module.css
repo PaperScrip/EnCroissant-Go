@@ -1,0 +1,60 @@
+[data-mantine-color-scheme="dark"] .recentFileRow:hover {
+  background-color: var(--mantine-color-dark-5);
+}
+
+[data-mantine-color-scheme="light"] .recentFileRow:hover {
+  background-color: var(--mantine-color-gray-1);
+}
+
+@media (max-height: 520px) and (orientation: landscape) {
+  .home {
+    height: 100%;
+    gap: 0.45rem;
+    padding-top: 0.25rem;
+    overflow: auto;
+  }
+
+  .cardGrid {
+    grid-template-columns: repeat(5, minmax(0, 1fr)) !important;
+    gap: 0.45rem !important;
+  }
+
+  .homeCard {
+    padding: 0.45rem 0.4rem !important;
+    min-height: 0;
+  }
+
+  .homeCard :global(svg) {
+    width: 1.7rem !important;
+    height: 1.7rem !important;
+  }
+
+  .cardButton {
+    margin-top: 0.35rem !important;
+    height: 1.7rem;
+    font-size: 0.78rem;
+  }
+
+  .recentCard {
+    padding: 0.45rem 0.6rem !important;
+  }
+}
+
+@media (max-height: 520px) and (orientation: landscape) {
+  .homeCard {
+    padding: 0.3rem 0.35rem !important;
+  }
+
+  .homeCard :global(.mantine-Stack-root) {
+    gap: 0.2rem;
+  }
+
+  .recentEmpty {
+    height: 4.2rem !important;
+  }
+
+  .recentEmpty :global(svg) {
+    width: 1.4rem !important;
+    height: 1.4rem !important;
+  }
+}

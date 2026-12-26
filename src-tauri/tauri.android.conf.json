@@ -1,0 +1,22 @@
+{
+  "build": {
+    "beforeDevCommand": "pnpm start-vite",
+    "beforeBuildCommand": "pnpm build-vite"
+  },
+  "bundle": {
+    "resources": {
+      "../sound/": "sound/",
+      "../aixchess.duckdb_extension": null,
+      "resources/vision/": "vision/"
+    }
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "En Croissant",
+        "visible": true,
+        "decorations": true
+      }
+    ]
+  }
+}

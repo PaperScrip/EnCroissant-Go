@@ -1,0 +1,1343 @@
+[data-mantine-color-scheme="dark"] cg-board square.selected {
+  background: color-mix(in srgb, var(--mantine-primary-color-5) 50%, transparent);
+}
+[data-mantine-color-scheme="light"] cg-board square.selected {
+  background: color-mix(in srgb, var(--mantine-primary-color-3) 50%, transparent);
+}
+
+cg-board square.move-dest {
+  background: radial-gradient(rgba(0, 0, 0, 0.3) 25%, rgba(0, 0, 0, 0) calc(25% + 1px));
+}
+
+[data-mantine-color-scheme="dark"] cg-board square.move-dest:hover {
+  background: color-mix(in srgb, var(--mantine-primary-color-5) 60%, transparent) !important;
+}
+[data-mantine-color-scheme="light"] cg-board square.move-dest:hover {
+  background: color-mix(in srgb, var(--mantine-primary-color-3) 60%, transparent) !important;
+}
+
+cg-board square.move-dest:hover {
+  border-radius: 0;
+  padding: 0;
+}
+
+cg-board square.oc.move-dest {
+  background: none;
+  border: 5px solid rgba(0, 0, 0, 0.3);
+  border-radius: 0;
+}
+
+[data-mantine-color-scheme="dark"] cg-board square.oc.move-dest:hover {
+  background: color-mix(in srgb, var(--mantine-primary-color-5) 60%, transparent);
+}
+[data-mantine-color-scheme="light"] cg-board square.oc.move-dest:hover {
+  background: color-mix(in srgb, var(--mantine-primary-color-3) 60%, transparent);
+}
+
+cg-board square.oc.move-dest:hover {
+  border-radius: 0;
+}
+
+* {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+:focus {
+  outline: none;
+}
+
+html,
+body {
+  overscroll-behavior: none;
+  overflow: auto;
+}
+
+.mantine-ScrollArea-viewport {
+  overscroll-behavior: none;
+}
+
+
+/* Android landscape (20:9 phone, ~915x412 CSS px) compact layout & touch ergonomics */
+button,
+a,
+[role="button"] {
+  touch-action: manipulation;
+}
+
+@media (max-height: 520px) {
+  html {
+    font-size: 88%;
+  }
+
+  .mantine-AppShell-main {
+    padding-right: env(safe-area-inset-right, 0px);
+    /* v11: the left icon sidebar already sits at the physical left edge, so adding
+       env(safe-area-inset-left) here (display cutout in landscape) opened an empty gap
+       between the sidebar and the main content. Keep main flush with the sidebar. */
+    padding-left: var(--app-shell-navbar-offset, 0rem);
+    overflow: hidden;
+  }
+
+  .mantine-Title-root {
+    font-size: 1.25rem !important;
+    line-height: 1.2 !important;
+  }
+
+  .mantine-Modal-content {
+    max-height: 92dvh;
+  }
+
+  .mantine-Modal-header {
+    padding: 0.5rem 0.75rem;
+    min-height: 2.25rem;
+  }
+
+  .mantine-Modal-body {
+    padding: 0.5rem 0.75rem 0.75rem;
+  }
+}
+
+/* landscape board fill: shrink player bars and let the square board use the pane height */
+@media (max-height: 520px) and (orientation: landscape) {
+  #left .mantine-Group-root[style*="flex-shrink"] {
+    height: 0.85rem !important;
+    min-height: 0 !important;
+  }
+
+  #left > div > div {
+    max-width: none !important;
+    gap: 0.1rem !important;
+  }
+
+  #left [class*="chessboard"] {
+    height: 100% !important;
+    width: auto !important;
+    max-height: 100% !important;
+    max-width: 100% !important;
+    aspect-ratio: 1 / 1;
+    flex: 0 0 auto !important;
+    align-self: center;
+  }
+
+  #left [class*="chessboard"] > .cg-wrap {
+    height: 100% !important;
+    width: auto !important;
+    aspect-ratio: 1 / 1;
+  }
+
+  #left {
+    overflow: hidden;
+  }
+}
+
+/* android v2 landscape */
+.android-board-nav,
+.analysis-gear,
+.topbar-report {
+  display: none;
+}
+
+@media (max-height: 520px) and (orientation: landscape) {
+  .android-board-nav {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 0.35rem;
+    flex: 0 0 auto;
+    order: 1;
+    padding: 0 0.15rem;
+  }
+
+  .android-board-nav .mantine-ActionIcon-root {
+    width: 2rem;
+    height: 2.15rem;
+  }
+
+  .topbar-report {
+    display: inline-flex;
+    margin-left: auto;
+    margin-right: 0.35rem;
+    align-self: center;
+    height: 1.55rem;
+  }
+
+  .analysis-gear {
+    display: inline-flex;
+    margin-left: auto;
+    align-self: center;
+  }
+
+  .tabsHeader {
+    margin-bottom: 0 !important;
+  }
+
+  .mosaic-tile {
+    margin: 1px !important;
+  }
+
+  .mantine-Tabs-panel.tabPanel,
+  .tabPanel {
+    padding: 0 !important;
+  }
+
+  #bottomRight .move-controls {
+    display: none !important;
+  }
+
+  .notation-side-actions,
+  .notation-side-actions + .mantine-Divider-root {
+    display: none !important;
+  }
+
+  .analysis-board-root .board-player-bar {
+    display: none !important;
+  }
+
+  .analysis-board-root > div {
+    max-width: none !important;
+    gap: 0 !important;
+  }
+
+  #left .board-eval-slot {
+    order: 3;
+    width: 18px !important;
+    flex: 0 0 18px;
+  }
+
+  #left [class*="chessboard"] {
+    order: 2;
+    height: 100% !important;
+    width: auto !important;
+    max-height: 100% !important;
+    aspect-ratio: 1 / 1;
+    flex: 0 0 auto !important;
+  }
+
+  #left [class*="chessboard"] > .cg-wrap {
+    height: 100% !important;
+    width: auto !important;
+    aspect-ratio: 1 / 1;
+  }
+
+  .board-main-tabs {
+    flex-wrap: nowrap !important;
+    overflow: hidden;
+    min-height: 1.7rem;
+  }
+
+  .board-main-tabs .mantine-Tabs-tab {
+    padding: 0.2rem 0.45rem !important;
+    font-size: 0.78rem;
+  }
+
+  .board-main-tabs .mantine-Tabs-tabSection {
+    display: none;
+  }
+
+  #topRight .mantine-Tabs-list[aria-orientation="vertical"],
+  #topRight .mantine-Tabs-list[data-orientation="vertical"] {
+    display: none !important;
+  }
+
+  #topRight .mantine-Stack-root {
+    padding-left: 0 !important;
+  }
+
+  #topRight .mantine-Accordion-item {
+    border: none !important;
+    background: transparent !important;
+  }
+
+  #topRight .mantine-Accordion-panel,
+  #topRight .mantine-Accordion-content {
+    max-height: 72px;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding: 0 !important;
+  }
+
+  #topRight .mantine-Accordion-content::-webkit-scrollbar {
+    width: 4px;
+  }
+
+  #topRight .mantine-Accordion-content::-webkit-scrollbar-thumb {
+    background: #3a3d44;
+    border-radius: 4px;
+  }
+
+  #topRight table td {
+    padding-top: 1px !important;
+    padding-bottom: 1px !important;
+  }
+
+  #bottomRight .mantine-Paper-root {
+    border-color: transparent;
+  }
+}
+
+@media (max-height: 520px) and (orientation: landscape) {
+  #left .board-eval-slot {
+    background: #f1f3f5;
+    border-radius: 2px;
+    overflow: hidden;
+  }
+  #left .board-eval-slot > * {
+    width: 100% !important;
+  }
+}
+
+@media (max-height: 520px) and (orientation: landscape) {
+  .analysis-board-root .mantine-Group-root {
+    gap: 0 !important;
+  }
+
+  #left .board-eval-slot {
+    background: #3b3d42;
+    margin-left: 2px;
+  }
+
+  /* Only the EvalBar root fills the slot; its black/white halves keep their own % heights */
+  #left .board-eval-slot > * {
+    width: 100% !important;
+    height: 100% !important;
+  }
+
+  #left .board-eval-slot > * > * {
+    width: 100% !important;
+  }
+
+  #topRight .engine-hw-badge {
+    display: inline-flex;
+    align-items: center;
+    margin-left: 0.35rem;
+    padding: 0 0.35rem;
+    border-radius: 999px;
+    background: #2a2d33;
+    color: #c5c8ce;
+    font-size: 0.62rem;
+    font-weight: 600;
+    line-height: 1.15rem;
+    vertical-align: middle;
+  }
+
+  #topRight .mantine-Accordion-control {
+    padding-top: 0.1rem !important;
+    padding-bottom: 0.1rem !important;
+  }
+
+  #topRight [class*="actions"] {
+    display: none !important;
+  }
+
+  #topRight .mantine-Progress-root {
+    display: none !important;
+  }
+
+  #topRight table tr td:first-child {
+    width: 3.1rem !important;
+    padding-right: 0.25rem !important;
+  }
+}
+
+.engine-hw-badge {
+  display: none;
+}
+
+@media (max-height: 520px) and (orientation: landscape) {
+  #left {
+    container-type: size;
+  }
+
+  #left .board-eval-slot {
+    order: 3;
+    width: 18px !important;
+    min-width: 18px !important;
+    flex: 0 0 18px !important;
+    flex-shrink: 0 !important;
+    height: 100% !important;
+    display: block !important;
+    visibility: visible !important;
+  }
+
+  #left .android-board-nav {
+    flex: 0 0 auto;
+  }
+
+  #left [class*="chessboard"] {
+    order: 2;
+    flex: 0 1 auto !important;
+    height: min(100cqh, calc(100cqw - 64px)) !important;
+    width: min(100cqh, calc(100cqw - 64px)) !important;
+    max-height: 100% !important;
+    max-width: calc(100cqw - 64px) !important;
+    aspect-ratio: 1 / 1;
+  }
+
+  #left [class*="chessboard"] > .cg-wrap {
+    height: 100% !important;
+    width: 100% !important;
+    aspect-ratio: 1 / 1;
+  }
+
+  .manage-engines-row {
+    display: none !important;
+  }
+
+  #topRight .mantine-Accordion-item {
+    border: none !important;
+    background: transparent !important;
+    box-shadow: none !important;
+  }
+
+  #topRight .mantine-Accordion-item [class*="header"] {
+    align-items: center;
+    min-height: 24px;
+    max-height: 28px;
+  }
+
+  #topRight .mantine-Accordion-item [class*="header"] .mantine-Stack-root {
+    padding-top: 0 !important;
+    padding-bottom: 0 !important;
+  }
+
+  #topRight .mantine-Accordion-item [class*="header"] .mantine-ActionIcon-root {
+    width: 1.25rem !important;
+    height: 1.25rem !important;
+    min-width: 1.25rem !important;
+    min-height: 1.25rem !important;
+  }
+
+  #topRight .mantine-Accordion-control {
+    padding: 3px 6px !important;
+    min-height: 24px !important;
+  }
+
+  #topRight .mantine-Accordion-label {
+    padding-top: 0 !important;
+    padding-bottom: 0 !important;
+  }
+
+  #topRight [class*="summary"] {
+    padding-block: 0 !important;
+  }
+
+  #topRight [class*="summary"] .mantine-Text-root,
+  #topRight [class*="details"] {
+    font-size: 12px !important;
+    font-weight: 600;
+    line-height: 1.2 !important;
+  }
+
+  #topRight [class*="evaluation"] {
+    font-size: 12px !important;
+  }
+
+  #topRight [class*="stats"] {
+    font-size: 10px !important;
+    line-height: 1.1 !important;
+  }
+
+  #topRight .mantine-Accordion-panel,
+  #topRight .mantine-Accordion-content {
+    max-height: 72px !important;
+    overflow-y: auto !important;
+    overflow-x: hidden !important;
+  }
+
+  .engine-picker-modal {
+    max-height: 92dvh;
+  }
+}
+
+@media (max-height: 520px) and (orientation: landscape) {
+  #topRight .engine-summary-row {
+    display: none !important;
+  }
+
+  #topRight .mantine-Accordion-content .mantine-Text-root {
+    margin-top: 2px !important;
+    margin-bottom: 2px !important;
+    font-size: 11px !important;
+  }
+
+  #topRight .mantine-Stack-root {
+    gap: 2px !important;
+    margin-top: 0 !important;
+  }
+}
+
+@media (max-height: 520px) and (orientation: landscape) {
+  .play-setup-panel {
+    padding: 6px 8px !important;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .play-setup-stack {
+    height: 100%;
+    min-height: 0;
+  }
+
+  .play-setup-scroll {
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+
+  .play-opponents {
+    flex-wrap: nowrap !important;
+    align-items: flex-start;
+    gap: 6px !important;
+  }
+
+  .play-opponents > .opponent-form {
+    min-width: 0;
+    flex: 1 1 0;
+  }
+
+  .opponent-form {
+    gap: 4px !important;
+  }
+
+  .opponent-type-toggle .mantine-Button-root {
+    height: 28px;
+    min-height: 28px;
+    padding-inline: 6px;
+    font-size: 12px;
+    pointer-events: auto;
+    position: relative;
+    z-index: 2;
+  }
+
+  .play-setup-panel .mantine-Text-root {
+    font-size: 13px;
+  }
+
+  .play-setup-panel .mantine-Input-input {
+    min-height: 28px;
+    height: 28px;
+    font-size: 12px;
+  }
+
+  .play-setup-panel .mantine-Paper-root {
+    padding: 6px !important;
+  }
+
+  .play-start-bar {
+    flex: 0 0 auto;
+    position: relative;
+    z-index: 3;
+    padding-top: 4px;
+    background: var(--mantine-color-body);
+  }
+
+  .play-start-bar .mantine-Divider-root {
+    padding-bottom: 4px !important;
+  }
+
+  .play-start-bar .mantine-Button-root {
+    height: 32px;
+  }
+
+  .play-game-panel {
+    padding: 6px 8px !important;
+    overflow: hidden;
+  }
+
+  .play-ingame-stack {
+    gap: 6px !important;
+    min-height: 0;
+  }
+
+  .play-ingame-stack .mantine-Button-root {
+    height: 30px;
+    padding-inline: 6px;
+    font-size: 12px;
+  }
+}
+
+@media (max-height: 520px) and (orientation: landscape) {
+  .opponent-type-toggle {
+    flex-direction: column !important;
+    gap: 3px !important;
+  }
+
+  .opponent-type-toggle .mantine-Button-root {
+    width: 100%;
+  }
+
+  .opponent-type-toggle .mantine-Button-label {
+    overflow: visible;
+    white-space: nowrap;
+  }
+
+  .play-setup-panel .mantine-SegmentedControl-label {
+    font-size: 11px;
+    padding-inline: 4px;
+  }
+}
+
+@media (max-height: 520px) and (orientation: landscape) {
+  .opponent-type-toggle {
+    align-items: stretch !important;
+    width: 100%;
+  }
+  .opponent-type-toggle .mantine-Button-root {
+    width: 100% !important;
+    flex: 0 0 auto !important;
+    align-self: stretch !important;
+  }
+  .play-setup-scroll .mantine-ScrollArea-viewport > div {
+    padding-bottom: 8px;
+  }
+}
+
+@media (max-height: 520px) and (orientation: landscape) {
+  .opponent-type-toggle > * {
+    --group-child-width: 100% !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    flex: 0 0 auto !important;
+  }
+}
+
+@media (max-height: 520px) and (orientation: landscape) {
+  .play-board-root .board-player-bar {
+    height: 24px !important;
+    min-height: 24px !important;
+    max-height: 24px !important;
+    align-items: center !important;
+    overflow: hidden;
+  }
+  .play-board-root .board-player-bar .mantine-Text-root,
+  .play-board-root .board-player-bar p {
+    font-size: 13px !important;
+    line-height: 22px !important;
+  }
+  .play-board-root > div {
+    gap: 2px !important;
+    max-width: none !important;
+  }
+}
+
+@media (max-height: 520px) and (orientation: landscape) {
+  #left .play-board-root .board-player-bar {
+    height: 24px !important;
+    min-height: 24px !important;
+    max-height: 24px !important;
+    align-items: center !important;
+    overflow: hidden !important;
+  }
+}
+
+@media (max-height: 520px) and (orientation: landscape) {
+  #left .play-board-root .board-player-bar .mantine-Group-root {
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: 24px !important;
+    align-items: center !important;
+  }
+  #left .play-board-root .board-player-bar .mantine-Paper-root {
+    height: 22px !important;
+    display: flex;
+    align-items: center;
+  }
+  #left .play-board-root .board-player-bar .mantine-Progress-root {
+    display: none !important;
+  }
+}
+
+@media (max-height: 520px) and (orientation: landscape) {
+  .play-setup-fixed .play-opponents,
+  .play-opponents {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 8px !important;
+    width: 100%;
+    align-items: start;
+  }
+
+  .play-opponents > .opponent-form {
+    width: 100% !important;
+    max-width: none !important;
+    min-width: 0 !important;
+    flex: none !important;
+  }
+
+  .opponent-type-select,
+  .opponent-type-select .mantine-Input-wrapper,
+  .opponent-form .mantine-Select-root {
+    width: 100%;
+  }
+
+  .opponent-type-select .mantine-Input-input {
+    height: 28px;
+    min-height: 28px;
+    font-size: 13px;
+  }
+
+  .play-setup-panel .opponent-form .mantine-InputWrapper-root,
+  .play-setup-panel .opponent-form .mantine-NumberInput-root {
+    min-width: 0;
+    width: 100%;
+  }
+
+  .play-setup-panel .opponent-form .mantine-NumberInput-input {
+    padding-inline: 6px 2px !important;
+    text-align: left;
+  }
+
+  .play-setup-panel .opponent-form .mantine-Group-root {
+    width: 100%;
+    gap: 6px !important;
+  }
+
+  .play-setup-panel .opponent-form .mantine-SegmentedControl-root {
+    width: 100%;
+  }
+}
+
+@media (max-height: 520px) and (orientation: landscape) {
+  .play-setup-panel .opponent-form .mantine-NumberInput-section[data-position="right"] {
+    left: auto !important;
+    right: 1px !important;
+    width: 42px !important;
+  }
+  .play-setup-panel .opponent-form .mantine-NumberInput-input {
+    padding-left: 8px !important;
+    padding-right: 44px !important;
+    text-align: left !important;
+  }
+  .play-setup-panel .opponent-form .mantine-NumberInput-section .mantine-Select-input {
+    padding-inline: 4px 12px !important;
+    font-size: 12px !important;
+    text-align: center;
+  }
+}
+
+/* Fix Mantine v8 rightSection & vertical scrollbar positioning */
+.mantine-Input-section[data-position="right"] {
+  left: auto !important;
+  right: 0 !important;
+}
+
+.mantine-Input-wrapper[data-with-right-section="true"] .mantine-Input-input {
+  padding-left: var(--input-padding-inline-start, 10px);
+}
+
+.mantine-ScrollArea-scrollbar[data-orientation="vertical"] {
+  left: auto !important;
+  right: 0 !important;
+}
+
+@media (max-height: 520px) and (orientation: landscape) {
+  /* Ensure ALL modals fit cleanly inside 360px/412px landscape viewports */
+  .mantine-Modal-inner {
+    padding: 8px !important;
+    align-items: center;
+  }
+
+  .mantine-Modal-content {
+    max-height: calc(100dvh - 16px) !important;
+    display: flex !important;
+    flex-direction: column !important;
+    overflow: hidden !important;
+  }
+
+  .mantine-Modal-header {
+    flex: 0 0 auto;
+    min-height: 36px;
+    padding: 8px 12px !important;
+  }
+
+  .mantine-Modal-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto !important;
+    padding: 8px 12px 12px !important;
+  }
+
+  /* Settings page: prevent 2-column wrapping & clipping of vertical tabs */
+  .settings-tabs-list {
+    flex-wrap: nowrap !important;
+    overflow-y: auto !important;
+    overflow-x: hidden !important;
+    flex-shrink: 0 !important;
+    min-width: 128px;
+    padding-bottom: 12px;
+  }
+
+  .settings-tabs-list .mantine-Tabs-tab {
+    padding: 6px 10px !important;
+    min-height: 32px;
+    flex-shrink: 0;
+  }
+
+  /* Engines page: hide oversized image dropzone on compact landscape so Name/Version/ELO fit */
+  .engine-image-dropzone {
+    display: none !important;
+  }
+
+  /* Database panel: prevent right-edge clipping of match count */
+  #topRight .mantine-Tabs-panel {
+    overflow-x: hidden;
+  }
+}
+
+@media (max-height: 520px) and (orientation: landscape) {
+  .engine-general-group {
+    display: block !important;
+  }
+  .engine-general-group > * {
+    --group-child-width: 100% !important;
+    width: 100% !important;
+    max-width: 100% !important;
+  }
+  .database-panel-header {
+    gap: 4px !important;
+    padding-right: 4px;
+  }
+  .database-panel-header .mantine-SegmentedControl-label {
+    font-size: 11px !important;
+    padding-inline: 6px !important;
+  }
+  .database-panel-header .mantine-Text-root {
+    font-size: 11px !important;
+  }
+}
+
+/* v6: smaller typography & compact Engine Settings on compact landscape */
+@media (max-height: 520px) and (orientation: landscape) {
+  html {
+    font-size: 12px !important;
+  }
+
+  /* Engines page header */
+  .engines-page-header {
+    padding-top: 4px !important;
+    padding-bottom: 4px !important;
+  }
+  .engines-page-header .mantine-Title-root {
+    font-size: 16px !important;
+  }
+  .engines-page-header .mantine-Button-root {
+    height: 24px;
+    font-size: 11px;
+    padding-inline: 8px;
+  }
+
+  /* Left engine list: compact rows so 4-5 engines fit */
+  .engines-list-panel .mantine-Group-root {
+    padding: 4px 6px !important;
+  }
+  .engines-list-panel .mantine-Input-input {
+    height: 26px;
+    min-height: 26px;
+    font-size: 12px;
+  }
+  .engines-list-panel .mantine-SimpleGrid-root {
+    gap: 4px !important;
+    padding: 4px !important;
+  }
+  .engines-list-panel [class*="_card_"] {
+    padding: 5px 8px !important;
+    border-width: 1px !important;
+  }
+  .engines-list-panel [class*="_card_"] > .mantine-Stack-root {
+    flex-direction: row !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    gap: 8px !important;
+  }
+  .engines-list-panel [class*="_card_"] .mantine-Group-root {
+    padding: 0 !important;
+    gap: 8px !important;
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .engines-list-panel [class*="_card_"] svg.tabler-icon,
+  .engines-list-panel [class*="_card_"] img {
+    width: 20px !important;
+    height: 20px !important;
+    flex: 0 0 auto;
+  }
+  .engines-list-panel [class*="_card_"] .mantine-Text-root {
+    font-size: 12px !important;
+    line-height: 1.2 !important;
+  }
+  .engines-list-panel [class*="_card_"] .mantine-Stack-root .mantine-Text-root[data-size="xs"] {
+    font-size: 10px !important;
+  }
+  .engines-list-panel [class*="_card_"] [class*="_info_"] {
+    flex: 0 0 auto;
+    gap: 10px;
+    align-items: center;
+  }
+  .engines-list-panel [class*="_card_"] [class*="_info_"] > div {
+    display: flex;
+    align-items: baseline;
+    gap: 3px;
+  }
+  .engines-list-panel [class*="_card_"] [class*="_label_"] {
+    font-size: 9px !important;
+  }
+  .engines-list-panel [class*="_card_"] [class*="_info_"] .mantine-Text-root {
+    font-size: 11px !important;
+  }
+
+  /* Right Engine Settings panel */
+  .engine-settings-panel {
+    padding: 6px 8px !important;
+  }
+  .engine-settings-stack {
+    gap: 6px !important;
+  }
+  .engine-settings-panel .mantine-Divider-label {
+    font-size: 11px !important;
+  }
+  .engine-settings-panel .mantine-Divider-root {
+    margin-block: 0 !important;
+  }
+  .engine-settings-panel .mantine-InputWrapper-label {
+    font-size: 11px !important;
+    margin-bottom: 1px !important;
+    line-height: 1.2;
+  }
+  .engine-settings-panel .mantine-Input-input {
+    height: 26px !important;
+    min-height: 26px !important;
+    font-size: 12px !important;
+    padding-top: 0 !important;
+    padding-bottom: 0 !important;
+  }
+  .engine-settings-panel .mantine-Input-section {
+    --section-size: 24px;
+  }
+  .engine-settings-panel .engine-general-group .mantine-Stack-root {
+    gap: 4px !important;
+  }
+  .engine-settings-panel .engine-general-group .mantine-Group-root {
+    gap: 6px !important;
+  }
+  .engine-weights-card {
+    padding: 5px 7px !important;
+  }
+  .engine-weights-card .mantine-Text-root {
+    font-size: 11px !important;
+  }
+  .engine-weights-card .mantine-Button-root {
+    height: 24px;
+    font-size: 11px;
+    padding-inline: 8px;
+  }
+  .engine-uci-grid {
+    gap: 4px 8px !important;
+  }
+  .engine-uci-grid .mantine-Checkbox-label {
+    font-size: 11px !important;
+    padding-inline-start: 6px;
+  }
+  .engine-uci-grid .mantine-Checkbox-input {
+    width: 14px;
+    height: 14px;
+  }
+  .engine-uci-checks {
+    row-gap: 4px !important;
+  }
+  .engine-settings-actions {
+    gap: 6px !important;
+  }
+  .engine-settings-actions .mantine-Button-root {
+    height: 26px;
+    font-size: 11px;
+    padding-inline: 10px;
+  }
+
+  /* Settings page: compact rows */
+  .settings-tabs-list {
+    min-width: 112px;
+  }
+  .settings-tabs-list .mantine-Tabs-tab {
+    padding: 4px 8px !important;
+    min-height: 28px;
+    font-size: 12px;
+  }
+  .mantine-Tabs-panel .mantine-Switch-track {
+    --switch-height: 18px;
+    --switch-width: 34px;
+    --switch-thumb-size: 14px;
+  }
+}
+
+/* v6b: Name / Version / ELO on one compact row */
+@media (max-height: 520px) and (orientation: landscape) {
+  .engine-settings-panel .engine-general-group > .mantine-Stack-root {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) 4.5rem 6.5rem;
+    gap: 6px !important;
+    align-items: end;
+  }
+  .engine-settings-panel .engine-general-name-row {
+    display: contents !important;
+  }
+  .engine-settings-panel .engine-general-elo-row {
+    display: contents !important;
+  }
+  .engine-settings-panel .engine-general-name-row > .mantine-TextInput-root:last-child {
+    width: auto !important;
+  }
+}
+
+/* v6c: settings rows tighter, engine action buttons on one line */
+@media (max-height: 520px) and (orientation: landscape) {
+  .mantine-Tabs-panel [class*="_item_"] {
+    padding-top: 5px !important;
+    margin-top: 5px !important;
+  }
+  .mantine-Tabs-panel .mantine-Switch-root {
+    --switch-height: 18px !important;
+    --switch-width: 36px !important;
+    --switch-thumb-size: 14px !important;
+    --switch-label-font-size: 8px !important;
+  }
+  .engine-settings-actions {
+    flex-wrap: nowrap !important;
+    justify-content: flex-end;
+  }
+  .engine-settings-actions .mantine-Button-root {
+    height: 24px;
+    font-size: 11px;
+    padding-inline: 7px !important;
+  }
+  .engine-settings-actions .mantine-Button-section {
+    margin-inline-end: 4px;
+  }
+}
+
+/* v7: Play Chess landscape — keep the board strictly square.
+   The board was sized from #left's full height (100cqh), which ignores the top/bottom
+   player bars; max-height:100% then shrank only the height, leaving cg-wrap wider than
+   tall. The square background (background-size: cover, top aligned) kept width/8 squares
+   and clipped the bottom rank, while pieces were placed with height/8 -> misalignment.
+   Size the board from the board row itself (the flex area between the player bars). */
+@media (max-height: 520px) and (orientation: landscape) {
+  #left .play-board-root > div > .mantine-Group-root {
+    container-type: size;
+    container-name: play-board-row;
+  }
+
+  #left .play-board-root [class*="chessboard"] {
+    order: 2;
+    flex: 0 0 auto !important;
+    height: min(100cqh, calc(100cqw - 72px)) !important;
+    width: min(100cqh, calc(100cqw - 72px)) !important;
+    max-height: 100% !important;
+    max-width: calc(100cqw - 72px) !important;
+    aspect-ratio: 1 / 1 !important;
+    align-self: center;
+  }
+
+  #left .play-board-root [class*="chessboard"] > .cg-wrap {
+    height: 100% !important;
+    width: 100% !important;
+    aspect-ratio: 1 / 1 !important;
+  }
+}
+
+/* v9: running engine card header was clamped to max-height 28px while its content
+   (name + CPU/OpenCL badge row + Depth/Nodes/speed row) is ~44px tall; being centred it
+   spilled out of the top (clipped by the ScrollArea) and out of the bottom (overlapped by
+   the first PV line). Also the badge was a separate grid item stretched across the row.
+   Let the header size to its content, and show 3 compact PV lines before scrolling. */
+@media (max-height: 520px) and (orientation: landscape) {
+  #topRight .mantine-Accordion-item [class*="header"] {
+    align-items: center;
+    min-height: 0;
+    max-height: none;
+    height: auto;
+    overflow: visible;
+  }
+
+  #topRight .mantine-Accordion-item [class*="header"] .mantine-Stack-root {
+    align-self: center;
+    justify-content: center;
+  }
+
+  #topRight .mantine-Accordion-control {
+    height: auto !important;
+    min-height: 0 !important;
+    padding: 4px 6px !important;
+    align-items: center;
+  }
+
+  #topRight .mantine-Accordion-label {
+    overflow: visible !important;
+    padding-top: 0 !important;
+    padding-bottom: 0 !important;
+  }
+
+  #topRight [class*="summary"] {
+    padding-block: 0 !important;
+  }
+
+  #topRight [class*="details"] {
+    align-items: center;
+    row-gap: 2px;
+  }
+
+  #topRight [class*="summary"] .mantine-Text-root {
+    line-height: 1.25 !important;
+  }
+
+  #topRight .engine-hw-badge {
+    margin-left: 0.4rem;
+    line-height: 1.2;
+    padding: 1px 0.4rem;
+    vertical-align: middle;
+  }
+
+  #topRight [class*="stats"] {
+    line-height: 1.2 !important;
+  }
+
+  /* PV lines: compact rows so the default 3 MultiPV lines are fully visible */
+  #topRight .mantine-Accordion-content td .mantine-Flex-root[style*="height: 35px"],
+  #topRight .mantine-Accordion-content td .mantine-Flex-root[style*="height:35px"] {
+    height: 22px !important;
+  }
+
+  #topRight .mantine-Accordion-content .mantine-Table-td,
+  #topRight .mantine-Accordion-content .mantine-Table-th {
+    padding-top: 1px !important;
+    padding-bottom: 1px !important;
+  }
+
+  #topRight .mantine-Accordion-panel,
+  #topRight .mantine-Accordion-content {
+    max-height: 76px !important;
+    overflow-y: auto !important;
+    overflow-x: hidden !important;
+  }
+
+}
+
+/* v10: put Depth / Nodes / NPS on the engine-name line, and compress PV rows and spacing. */
+@media (max-height: 520px) and (orientation: landscape) {
+  #topRight [class*="details"] {
+    display: flex !important;
+    flex-wrap: nowrap !important;
+    align-items: center !important;
+    gap: 0 4px !important;
+    min-width: 0;
+    width: 100%;
+  }
+
+  #topRight .engine-name-text {
+    flex: 0 0 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12px !important;
+    line-height: 1.2 !important;
+  }
+
+  #topRight [class*="details"] > .engine-hw-badge {
+    flex: 0 0 auto;
+    margin-left: 0 !important;
+    padding: 0 0.35rem;
+    line-height: 1.15;
+  }
+
+  #topRight [class*="details"] > [class*="stats"] {
+    flex: 0 1 auto;
+    min-width: 0;
+    display: flex !important;
+    flex-wrap: nowrap !important;
+    align-items: baseline;
+    gap: 0 6px !important;
+    margin-left: 2px;
+    font-size: 10px !important;
+    line-height: 1.2 !important;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+
+  #topRight [class*="details"] > [class*="evaluation"] {
+    flex: 0 0 auto;
+    margin-left: auto;
+    padding-left: 4px;
+    font-size: 12px !important;
+    line-height: 1.2 !important;
+  }
+
+  #topRight .mantine-Accordion-control {
+    padding: 2px 6px !important;
+  }
+
+  /* PV rows ~18px */
+  #topRight .mantine-Accordion-content td .mantine-Flex-root[style*="height: 35px"],
+  #topRight .mantine-Accordion-content td .mantine-Flex-root[style*="height:35px"] {
+    height: 16px !important;
+  }
+
+  #topRight .mantine-Accordion-content td > div[style*="height"] {
+    height: 16px !important;
+    line-height: 16px;
+  }
+
+  #topRight .mantine-Accordion-content .mantine-Table-td,
+  #topRight .mantine-Accordion-content .mantine-Table-th {
+    padding-top: 1px !important;
+    padding-bottom: 1px !important;
+    vertical-align: middle;
+  }
+
+  #topRight .mantine-Accordion-content .mantine-Table-td > div {
+    height: 16px !important;
+    padding: 0 0.15rem !important;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: none !important;
+  }
+
+  #topRight .mantine-Accordion-content .mantine-Table-td .mantine-Text-root,
+  #topRight .mantine-Accordion-content .mantine-Text-root {
+    margin-top: 0 !important;
+    margin-bottom: 0 !important;
+    font-size: 10.5px !important;
+    line-height: 16px !important;
+  }
+
+  #topRight .mantine-Accordion-content .mantine-Table-th .mantine-ActionIcon-root {
+    width: 16px !important;
+    height: 16px !important;
+    min-width: 16px !important;
+    min-height: 16px !important;
+  }
+
+  #topRight .mantine-Accordion-panel {
+    padding-top: 2px !important;
+  }
+
+  #topRight .mantine-Accordion-content {
+    padding-top: 0 !important;
+  }
+
+  #topRight .mantine-Accordion-panel,
+  #topRight .mantine-Accordion-content {
+    max-height: 60px !important;
+  }
+
+  #topRight .mantine-Accordion-item {
+    margin: 0 !important;
+  }
+
+  #topRight .mantine-Stack-root {
+    gap: 1px !important;
+  }
+}
+
+/* v10b: PV move text sat too low and was clipped at the bottom of each row.
+   Cause: MoveCell buttons keep padding: 6px top/bottom, making each move 28px tall, while the
+   row's flex container was forced to 16px with overflow: hidden. The 28px move was placed at the
+   top of the 16px container, so the text (6px below the button top) ran ~6px past the bottom,
+   while ~6px of empty button padding sat above it.
+   Remove the vertical padding, make each move exactly the row height, and centre it. */
+@media (max-height: 520px) and (orientation: landscape) {
+  #topRight .mantine-Accordion-content td .mantine-Flex-root[style*="height: 35px"],
+  #topRight .mantine-Accordion-content td .mantine-Flex-root[style*="height:35px"] {
+    height: 18px !important;
+    align-items: center !important;
+    align-content: flex-start !important;
+    overflow: hidden;
+  }
+
+  #topRight .mantine-Accordion-content td .mantine-Flex-root > div {
+    height: 18px !important;
+    display: flex !important;
+    align-items: center !important;
+  }
+
+  #topRight .mantine-Accordion-content td .mantine-Flex-root button {
+    height: 18px !important;
+    padding-top: 0 !important;
+    padding-bottom: 0 !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    line-height: 18px !important;
+    box-sizing: border-box;
+  }
+
+  #topRight .mantine-Accordion-content td .mantine-Flex-root button > span {
+    height: auto !important;
+    line-height: 18px !important;
+    overflow: visible !important;
+    align-items: center;
+  }
+
+  #topRight .mantine-Accordion-content .mantine-Table-td > div {
+    height: 18px !important;
+  }
+
+  #topRight .mantine-Accordion-content .mantine-Table-td .mantine-Text-root {
+    line-height: 18px !important;
+  }
+
+  #topRight .mantine-Accordion-content .mantine-Table-th .mantine-Flex-root {
+    height: 18px !important;
+    align-items: center !important;
+    justify-content: center !important;
+  }
+
+  #topRight .mantine-Accordion-content .mantine-Table-th .mantine-ActionIcon-root {
+    width: 18px !important;
+    height: 18px !important;
+    min-width: 18px !important;
+    min-height: 18px !important;
+  }
+
+  #topRight .mantine-Accordion-panel,
+  #topRight .mantine-Accordion-content {
+    max-height: 62px !important;
+  }
+}
+
+/* v11: the landscape rule `#topRight .mantine-Progress-root { display: none }` hid the
+   report progress bar as well. Keep the dedicated report progress bar visible. */
+#topRight .report-progress {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  padding: 2px 2px 0;
+}
+#topRight .report-progress .mantine-Progress-root {
+  display: block !important;
+  width: 100%;
+  height: 8px !important;
+  min-height: 8px;
+}
+
+/* v11: Settings -> Appearance -> Font size slider mark labels (50% / 100% / 150% / 200%)
+   were all stacked at the left end of the track.
+   Cause: the CSS build lowers Mantine's logical `inset-inline-start` to physical `left`
+   guarded by `:not(:lang(ae, ar, ...))`. This WebView/Chrome rejects `:not()` containing
+   a `:lang()` with a comma-separated language list, so the rule is dropped and the
+   absolutely positioned mark wrappers (and the filled bar offset) have no `left`.
+   Restore the LTR positions explicitly; mirror them for RTL. */
+.mantine-Slider-markWrapper {
+  left: calc(var(--mark-offset) - var(--slider-size) / 2);
+}
+.mantine-Slider-bar {
+  left: var(--slider-bar-offset, 0);
+}
+[dir="rtl"] .mantine-Slider-markWrapper {
+  left: auto;
+  right: calc(var(--mark-offset) - var(--slider-size) / 2);
+}
+[dir="rtl"] .mantine-Slider-bar {
+  left: auto;
+  right: var(--slider-bar-offset, 0);
+}

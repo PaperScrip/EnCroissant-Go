@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "files": [
+    {
+      "name": "nn-1a298aa575a0.nnue",
+      "size": 98511183,
+      "sha256": "1a298aa575a085434d29027978dc36867fe9c5bcea9376654b7a8eba1e52dfc2"
+    },
+    {
+      "name": "128x10.T17.6-swa-20000.pb.gz",
+      "size": 6366549,
+      "sha256": "04ba214ce1277ece9b781e8a1ec1ef2dd4d8f294f496cc8e6fef325f298db60a"
+    }
+  ]
+}

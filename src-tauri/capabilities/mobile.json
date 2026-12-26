@@ -1,0 +1,45 @@
+{
+    "identifier": "mobile-capability",
+    "description": "Capability for the main window on mobile",
+    "windows": [
+        "main"
+    ],
+    "platforms": [
+        "android",
+        "iOS"
+    ],
+    "permissions": [
+        "core:window:default",
+        "opener:default",
+        {
+            "identifier": "opener:allow-open-path",
+            "allow": [
+                {
+                    "path": "**"
+                }
+            ]
+        },
+        "dialog:default",
+        "deep-link:default",
+        "os:default",
+        "process:default",
+        "log:default",
+        "fs:default",
+        "fs:write-all",
+        {
+            "identifier": "fs:scope-appdata-recursive",
+            "allow": [
+                {
+                    "path": "**"
+                }
+            ]
+        },
+        {
+            "identifier": "http:default",
+            "allow": [
+                "https://**",
+                "http://**"
+            ]
+        }
+    ]
+}
