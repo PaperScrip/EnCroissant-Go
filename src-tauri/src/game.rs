@@ -605,6 +605,14 @@ impl GameManager {
             if let Some(tx) = game.shutdown_tx.take() {
                 let _ = tx.send(true);
             }
+            if let Some(engine) = &game.white_engine {
+                let mut proc = engine.lock().await;
+                let _ = proc.quit().await;
+            }
+            if let Some(engine) = &game.black_engine {
+                let mut proc = engine.lock().await;
+                let _ = proc.quit().await;
+            }
         }
 
         let OpeningBookResult {

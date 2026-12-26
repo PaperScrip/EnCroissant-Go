@@ -242,7 +242,8 @@ async function ensureRodentPersonalitiesUnpacked(): Promise<void> {
     const baseDir = await appDataDir();
     const persDir = await join(baseDir, "rodent-iv", "personalities");
     const marker = await join(persDir, "basic.ini");
-    if (await exists(marker)) return;
+    const markerSize = await fileSizeOnDisk(marker);
+    if (markerSize !== null && markerSize > 0) return;
 
     await mkdir(persDir, { recursive: true });
     const manifestResp = await fetch("/rodent-iv/manifest.json");
@@ -306,7 +307,7 @@ export async function syncBundledAndroidEngines(): Promise<boolean> {
   }
 
   if (hasRodent) {
-    void ensureRodentPersonalitiesUnpacked();
+    await ensureRodentPersonalitiesUnpacked();
   }
 
   // Unpack APK-bundled SF19 NNUE + Lc0 network before wiring engine settings.

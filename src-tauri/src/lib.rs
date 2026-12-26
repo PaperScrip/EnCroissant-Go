@@ -23,7 +23,7 @@ use std::sync::{Arc, Mutex};
 
 use chess::{BestMovesPayload, EngineProcess};
 use dashmap::DashMap;
-use db::{convert_legacy_database, convert_pgn, DatabaseProgress};
+use db::{append_pgn_to_db, convert_legacy_database, convert_pgn, DatabaseProgress};
 use derivative::Derivative;
 use game::GameManager;
 use progress::{clear_progress, get_progress, ProgressEvent, ProgressStore};
@@ -64,7 +64,7 @@ use crate::{
         delete_duplicated_games, edit_db_info, get_db_info, get_games, get_players, merge_players,
         write_db_game,
     },
-    fs::{download_file, file_exists, get_file_metadata, get_file_size, http_get},
+    fs::{download_file, file_exists, get_file_metadata, get_file_size, http_get, list_dir_files},
     opening::{
         get_opening_from_fen, get_opening_from_fens, get_opening_from_name, search_opening_name,
     },
@@ -142,8 +142,10 @@ pub fn run() {
             file_exists,
             get_file_metadata,
             get_file_size,
+            list_dir_files,
             merge_players,
             convert_pgn,
+            append_pgn_to_db,
             convert_legacy_database,
             get_player,
             count_pgn_games,

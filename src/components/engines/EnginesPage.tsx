@@ -79,6 +79,7 @@ import LocalImage from "../common/LocalImage";
 import OpenFolderButton from "../common/OpenFolderButton";
 import LinesSlider from "../panels/analysis/LinesSlider";
 import AddEngine from "./AddEngine";
+import Lc0WeightsSwitcher from "./Lc0WeightsSwitcher";
 
 export default function EnginesPage() {
   const { t } = useTranslation();
@@ -960,14 +961,34 @@ function NeuralNetworkWeightsCard({
               </>
             )}
           </Text>
-          <Button
-            size="compact-xs"
-            variant="subtle"
-            onClick={() => setWeightUrl(presetUrl)}
-          >
-            {presetLabel}
-          </Button>
+          {!isLc0 && (
+            <Button
+              size="compact-xs"
+              variant="subtle"
+              onClick={() => setWeightUrl(presetUrl)}
+            >
+              {presetLabel}
+            </Button>
+          )}
         </Group>
+        {isLc0 && (
+          <Lc0WeightsSwitcher
+            currentPath={currentPath}
+            busy={downloading}
+            onSelect={(path) => setSetting("WeightsFile", path, "")}
+            onDownloadStart={(id) => {
+              downloadIdRef.current = id;
+              setDownloadId(id);
+              setDlProgress({ downloaded: 0, total: null, percent: 0 });
+              setDownloading(true);
+            }}
+            onDownloadEnd={() => {
+              setDownloading(false);
+              downloadIdRef.current = null;
+              setDownloadId(null);
+            }}
+          />
+        )}
         <Group gap="xs" wrap="nowrap">
           <TextInput
             size="xs"

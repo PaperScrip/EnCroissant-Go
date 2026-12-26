@@ -348,6 +348,49 @@ pub async fn convert_pgn(
     Ok(())
 }
 
+#[tauri::command]
+#[specta::specta]
+pub async fn append_pgn_to_db(
+    db_path: PathBuf,
+    pgn: String,
+    title: String,
+    description: Option<String>,
+    state: tauri::State<'_, AppState>,
+) -> Result<(), Error> {
+    if pgn.trim().is_empty() {
+        return Ok(());
+    }
+
+    if let Some(parent) = db_path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+
+    let db_exists = db_path.exists();
+    let db_pool = get_duckdb_pool(&state, &db_path)?;
+    let db = db_pool.get()?;
+    let _invalidate_caches = DatabaseCacheInvalidation::new(&state, &db_path);
+
+    prepare_pgn_import(&db, db_exists, &title, description.as_deref())?;
+
+    let appender = game_appender(&db)?;
+    let mut proc = pgn::PgnProcessor::new(appender, AixCompressionLevel::Low, true, None);
+    let mut reader = pgn_reader::Reader::new(std::io::Cursor::new(pgn.as_bytes()));
+    loop {
+        let games_read = proc.read_batch(&mut reader).map_err(|error| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("Failed to append PGN: {error}"),
+            )
+        })?;
+        if games_read == 0 {
+            break;
+        }
+    }
+    proc.flush()?;
+    db.execute("CHECKPOINT", [])?;
+    Ok(())
+}
+
 fn prepare_pgn_import(
     db: &Connection,
     db_exists: bool,

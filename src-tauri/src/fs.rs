@@ -492,3 +492,26 @@ mod http_client_tests {
         }
     }
 }
+
+/// Lists regular file names inside a directory (sorted), returning an empty list if missing.
+#[tauri::command]
+#[specta::specta]
+pub async fn list_dir_files(dir: PathBuf) -> Result<Vec<String>, Error> {
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(rd) => rd,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e.into()),
+    };
+    let mut names = Vec::new();
+    for entry in entries.flatten() {
+        if let Ok(ft) = entry.file_type() {
+            if ft.is_file() {
+                if let Some(name) = entry.file_name().to_str() {
+                    names.push(name.to_string());
+                }
+            }
+        }
+    }
+    names.sort();
+    Ok(names)
+}

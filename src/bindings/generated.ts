@@ -152,6 +152,14 @@ async getFileSize(path: string) : Promise<Result<number | null, string>> {
     else return { status: "error", error: e as any };
 }
 },
+async listDirFiles(dir: string) : Promise<Result<string[], string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("list_dir_files", { dir }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async getFileMetadata(path: string) : Promise<Result<FileMetadata, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("get_file_metadata", { path }) };
@@ -171,6 +179,14 @@ async mergePlayers(file: string, player1Name: string, player2Name: string) : Pro
 async convertPgn(files: string[], dbPath: string, timestamp: number | null, title: string, description: string | null) : Promise<Result<null, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("convert_pgn", { files, dbPath, timestamp, title, description }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async appendPgnToDb(dbPath: string, pgn: string, title: string, description: string | null) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("append_pgn_to_db", { dbPath, pgn, title, description }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };

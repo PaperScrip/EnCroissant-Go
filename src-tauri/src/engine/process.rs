@@ -207,9 +207,27 @@ impl BaseEngine {
             } else {
                 None
             };
+            let is_rodent = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .map(|n| n.to_ascii_lowercase().contains("rodent"))
+                .unwrap_or(false);
+            let rodent_dirs = if is_rodent {
+                crate::ANDROID_APP_DATA_DIR.get().map(|base| {
+                    let rodent_dir = base.join("rodent-iv");
+                    let pers_dir = rodent_dir.join("personalities");
+                    let _ = std::fs::create_dir_all(&pers_dir);
+                    (rodent_dir, pers_dir)
+                })
+            } else {
+                None
+            };
             if let Some((base, lc0_dir)) = lc0_dirs {
                 command.current_dir(&lc0_dir);
                 command.env("XDG_CACHE_HOME", &base);
+            } else if let Some((rodent_dir, pers_dir)) = rodent_dirs {
+                command.current_dir(&rodent_dir);
+                command.env("RODENT4PERSONALITIES", &pers_dir);
             } else {
                 command.current_dir(std::env::temp_dir());
             }
