@@ -106,9 +106,20 @@ export async function getChessComAccount(player: string): Promise<ChessComStats 
   return stats.data;
 }
 
+/** GET with one retry on a transient network error (thrown, not an HTTP status). */
+async function chessComGet(url: string): Promise<ApiResponse> {
+  try {
+    return await apiFetch(url, { headers: apiHeaders(), method: "GET" });
+  } catch (e) {
+    info(`Chess.com request failed, retrying once: ${url}: ${e instanceof Error ? e.message : String(e)}`);
+    await new Promise((r) => setTimeout(r, 800));
+    return await apiFetch(url, { headers: apiHeaders(), method: "GET" });
+  }
+}
+
 async function getGameArchives(player: string) {
   const url = `${baseURL}/pub/player/${encodeURIComponent(player.trim().toLowerCase())}/games/archives`;
-  const response = await apiFetch(url, { headers: apiHeaders(), method: "GET" });
+  const response = await chessComGet(url);
   if (!response.ok) {
     throw new Error(`Failed to fetch Chess.com archives for "${player}" (HTTP ${response.status})`);
   }
@@ -132,10 +143,13 @@ export async function downloadChessCom(player: string, timestamp: number | null)
 
   for (const archive of filteredArchives) {
     info(`Fetching games for ${player} from ${archive}`);
-    const response = await apiFetch(archive, {
-      headers: apiHeaders(),
-      method: "GET",
-    });
+    const response = await chessComGet(archive);
+    if (!response.ok) {
+      error(`Failed to fetch Chess.com games: ${response.status} ${response.url}`);
+      throw new Error(
+        `Could not download games for "${player}" from chess.com (${archive.split("/").slice(-2).join("/")}): HTTP ${response.status}`,
+      );
+    }
     const games = ChessComGames.safeParse(await response.json());
 
     if (!games.success) {

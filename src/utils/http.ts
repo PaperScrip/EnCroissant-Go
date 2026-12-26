@@ -43,11 +43,19 @@ export async function apiFetch(
     init?: { method?: string; headers?: Record<string, string> },
 ): Promise<ApiResponse> {
     const method = (init?.method ?? "GET").toUpperCase();
-    if (isAndroid() && method === "GET") {
+    // Route every GET through the Rust `http_get` command (reqwest + bundled Mozilla roots).
+    // No platform gate: if platform detection ever failed on Android, the request would fall
+    // through to `@tauri-apps/plugin-http`, whose rustls-platform-verifier is not initialised
+    // on Android and fails with "error sending request for url (...)".
+    if (method === "GET") {
         const headerEntries: [string, string][] = Object.entries(init?.headers ?? {});
         const res = await commands.httpGet(url, headerEntries.length > 0 ? headerEntries : null);
         if (res.status === "error") {
-            throw new Error(res.error);
+            // Only fall back to plugin-http off Android (e.g. if the command were unavailable).
+            if (!isAndroid()) {
+                return tauriFetch(url, init);
+            }
+            throw new Error(typeof res.error === "string" ? res.error : String(res.error));
         }
         const { status, ok, body } = res.data;
         return {

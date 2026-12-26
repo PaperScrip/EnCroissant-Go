@@ -2,6 +2,7 @@ use std::{
     fs::create_dir_all,
     io::Cursor,
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 use log::info;
@@ -32,6 +33,13 @@ pub fn http_client() -> Result<Client, Error> {
     Client::builder()
         .tls_certs_only(roots)
         .user_agent(DEFAULT_USER_AGENT)
+        .connect_timeout(Duration::from_secs(20))
+        .timeout(Duration::from_secs(60))
+        // HTTP/1.1 only: avoids HTTP/2 GOAWAY / stream reset failures seen from mobile
+        // networks behind CDNs such as Cloudflare.
+        .http1_only()
+        // Don't reuse idle pooled connections that a mobile network may have silently dropped.
+        .pool_max_idle_per_host(0)
         .build()
         .map_err(|e| Error::Message(format!("Failed to build HTTP client: {e}")))
 }
@@ -66,13 +74,13 @@ pub async fn http_get(
     let res = req
         .send()
         .await
-        .map_err(|e| Error::Message(format!("HTTP GET failed for {url}: {e}")))?;
+        .map_err(|e| Error::Message(format!("HTTP GET failed for {url}: {e:?}")))?;
     let status = res.status().as_u16();
     let ok = res.status().is_success();
     let body = res
         .text()
         .await
-        .map_err(|e| Error::Message(format!("Failed to read response body for {url}: {e}")))?;
+        .map_err(|e| Error::Message(format!("Failed to read response body for {url}: {e:?}")))?;
     Ok(HttpResponse { status, ok, body })
 }
 
@@ -100,7 +108,7 @@ pub async fn download_file(
         req = req.headers(header_map);
     }
     let res = req.send().await.map_err(|e| {
-        Error::Message(format!("Download failed for {url}: {e}"))
+        Error::Message(format!("Download failed for {url}: {e:?}"))
     })?;
     if !res.status().is_success() {
         return Err(Error::Message(format!(
@@ -132,7 +140,9 @@ pub async fn download_file(
     )?;
 
     while let Some(item) = stream.next().await {
-        let chunk = item?;
+        let chunk = item.map_err(|e| {
+            Error::Message(format!("Download failed while reading {url}: {e:?}"))
+        })?;
         file.extend_from_slice(&chunk);
         downloaded += chunk.len() as u64;
         let progress = match total_size {
@@ -444,4 +454,41 @@ pub fn resolve_input_path(
     std::io::copy(&mut src, &mut dst)?;
     info!("Copied {} to {}", s, dest.display());
     Ok(dest)
+}
+
+#[cfg(test)]
+mod http_client_tests {
+    use super::*;
+
+    /// Live check that the shared client can reach Chess.com (Cloudflare) and read JSON.
+    #[tokio::test]
+    async fn chess_com_archives_and_months_return_json() {
+        let client = http_client().expect("client builds");
+        let urls = [
+            "https://api.chess.com/pub/player/flat_paper/games/archives",
+            "https://api.chess.com/pub/player/flat_paper/games/2026/08",
+            "https://api.chess.com/pub/player/flat_paper/games/2026/09",
+            "https://api.chess.com/pub/player/flat_paper/games/2026/10",
+        ];
+        for url in urls {
+            let res = client
+                .get(url)
+                .send()
+                .await
+                .unwrap_or_else(|e| panic!("request failed for {url}: {e:?}"));
+            let status = res.status();
+            let version = format!("{:?}", res.version());
+            let body = res.text().await.expect("body");
+            let json: serde_json::Value = serde_json::from_str(&body).expect("valid JSON");
+            let count = json
+                .get("archives")
+                .or_else(|| json.get("games"))
+                .and_then(|v| v.as_array())
+                .map(|a| a.len())
+                .unwrap_or(0);
+            println!("{url} -> {status} {version} items={count}");
+            assert!(status.is_success(), "{url} returned {status}");
+            assert!(count > 0, "{url} returned no items");
+        }
+    }
 }

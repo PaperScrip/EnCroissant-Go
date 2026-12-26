@@ -16,44 +16,38 @@ export default function AnnotationHint({
   const { file, rank } = squareToCoordinates(square, orientation);
   const color = ANNOTATION_INFO[annotation]?.color || "gray";
 
+  // Place the badge centre exactly on the top-right corner of the destination square.
+  // `file`/`rank` are 1..8 as displayed (left-to-right / bottom-to-top), so this works for
+  // both orientations and for castling (the king destination square).
+  // Clamp slightly inward on the outer edges so the badge is never clipped.
+  const xPct = Math.min(97.5, file * 12.5);
+  const yPct = Math.max(2.5, (8 - rank) * 12.5);
+
   return (
     <Box
+      bg={color}
       style={{
         position: "absolute",
-        width: "12.5%",
-        height: "12.5%",
-        left: `${(file - 1) * 12.5}%`,
-        bottom: `${(rank - 1) * 12.5}%`,
+        left: `${xPct}%`,
+        top: `${yPct}%`,
+        width: "5.625%",
+        height: "5.625%",
+        transform: "translate(-50%, -50%)",
+        zIndex: 100,
+        borderRadius: "50%",
+        filter: "url(#shadow)",
+        pointerEvents: "none",
       }}
     >
-      <Box pl="90%">
-        {
-          <Box
-            style={{
-              transform: "translateY(-40%) translateX(-50%)",
-              zIndex: 100,
-              filter: "url(#shadow)",
-              overflow: "initial",
-              borderRadius: "50%",
-            }}
-            w="45%"
-            h="45%"
-            pos="absolute"
-            bg={color}
-            variant="filled"
-          >
-            <svg viewBox="0 0 100 100">
-              <title>{annotation}</title>
-              <defs>
-                <filter id="shadow">
-                  <feDropShadow dx="0" dy="1" floodOpacity="0.3" stdDeviation="0" />
-                </filter>
-              </defs>
-              <g>{glyphToSvg[annotation]}</g>
-            </svg>
-          </Box>
-        }
-      </Box>
+      <svg viewBox="0 0 100 100" style={{ display: "block", width: "100%", height: "100%" }}>
+        <title>{annotation}</title>
+        <defs>
+          <filter id="shadow">
+            <feDropShadow dx="0" dy="1" floodOpacity="0.3" stdDeviation="0" />
+          </filter>
+        </defs>
+        <g>{glyphToSvg[annotation]}</g>
+      </svg>
     </Box>
   );
 }

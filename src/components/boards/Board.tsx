@@ -21,7 +21,7 @@ import { chessgroundDests, chessgroundMove } from "chessops/compat";
 import { makeFen, parseFen } from "chessops/fen";
 import { makeSan } from "chessops/san";
 import { useAtom, useAtomValue } from "jotai";
-import { memo, useCallback, useContext, useMemo, useState } from "react";
+import { memo, useCallback, useContext, useLayoutEffect, useMemo, useState } from "react";
 import { useHotkeys } from "react-hotkeys-hook";
 import { useTranslation } from "react-i18next";
 import { match } from "ts-pattern";
@@ -421,6 +421,69 @@ function Board({
   const bottomPlayer = orientation === "white" ? headers.white : headers.black;
   const { ref: containerRef, height: containerHeight } = useElementSize();
 
+  // Keep the annotation overlay exactly on top of the rendered <cg-board>. On some Android
+  // WebViews the .chessboard flex container can end up wider than the square cg-board inside
+  // it, so an overlay stretched with `inset: 0` would be too wide and shift the badge.
+  // Measuring cg-board's rect relative to .chessboard makes the overlay immune to that.
+  const [annotationRect, setAnnotationRect] = useState<{
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+  } | null>(null);
+  useLayoutEffect(() => {
+    const parent = boardRef.current;
+    if (!parent) return;
+    let observedBoard: Element | null = null;
+    const measure = () => {
+      const el = boardRef.current;
+      if (!el) return;
+      const cgBoard = el.querySelector("cg-board");
+      if (!cgBoard) return;
+      if (resizeObserver && observedBoard !== cgBoard) {
+        if (observedBoard) resizeObserver.unobserve(observedBoard);
+        resizeObserver.observe(cgBoard);
+        observedBoard = cgBoard;
+      }
+      const cgRect = cgBoard.getBoundingClientRect();
+      const parentRect = el.getBoundingClientRect();
+      if (cgRect.width <= 0 || cgRect.height <= 0) return;
+      // getBoundingClientRect is relative to the border box; absolute children are placed
+      // relative to the padding box, so subtract the border widths.
+      const next = {
+        left: cgRect.left - parentRect.left - el.clientLeft,
+        top: cgRect.top - parentRect.top - el.clientTop,
+        width: cgRect.width,
+        height: cgRect.height,
+      };
+      setAnnotationRect((prev) =>
+        prev &&
+        Math.abs(prev.left - next.left) < 0.5 &&
+        Math.abs(prev.top - next.top) < 0.5 &&
+        Math.abs(prev.width - next.width) < 0.5 &&
+        Math.abs(prev.height - next.height) < 0.5
+          ? prev
+          : next,
+      );
+    };
+    const resizeObserver =
+      typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => measure()) : null;
+    resizeObserver?.observe(parent);
+    // cg-board may be (re)created by chessground after this effect runs.
+    const mutationObserver =
+      typeof MutationObserver !== "undefined" ? new MutationObserver(() => measure()) : null;
+    mutationObserver?.observe(parent, { childList: true, subtree: true });
+    window.addEventListener("resize", measure);
+    window.visualViewport?.addEventListener("resize", measure);
+    measure();
+    return () => {
+      resizeObserver?.disconnect();
+      mutationObserver?.disconnect();
+      window.removeEventListener("resize", measure);
+      window.visualViewport?.removeEventListener("resize", measure);
+    };
+  }, [boardRef, is3d]);
+
   return (
     <>
       <Box
@@ -537,11 +600,22 @@ function Board({
                 square !== undefined && (
                   <Box
                     pos="absolute"
-                    style={{
-                      inset: 0,
-                      pointerEvents: "none",
-                      zIndex: 10,
-                    }}
+                    style={
+                      annotationRect
+                        ? {
+                            left: annotationRect.left,
+                            top: annotationRect.top,
+                            width: annotationRect.width,
+                            height: annotationRect.height,
+                            pointerEvents: "none",
+                            zIndex: 10,
+                          }
+                        : {
+                            inset: 0,
+                            pointerEvents: "none",
+                            zIndex: 10,
+                          }
+                    }
                   >
                     <AnnotationHint
                       orientation={orientation}
