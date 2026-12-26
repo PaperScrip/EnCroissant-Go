@@ -38,7 +38,14 @@
             "identifier": "http:default",
             "allow": [
                 "https://**",
-                "http://**"
+                "http://**",
+                "https://www.encroissant.org/**",
+                "https://api.chess.com/**",
+                "https://www.chess.com/**",
+                "https://lichess.org/**",
+                "https://explorer.lichess.org/**",
+                "https://tablebase.lichess.org/**",
+                "https://www.chessdb.cn/**"
             ]
         }
     ]

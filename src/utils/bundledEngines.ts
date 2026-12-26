@@ -13,7 +13,7 @@ import {
 import { info, warn } from "@tauri-apps/plugin-log";
 import { getDefaultStore } from "jotai";
 import { commands } from "@/bindings";
-import { enginesAtom } from "@/state/atoms";
+import { enginesAtom, enginesStorageAtom } from "@/state/atoms";
 import type { Engine, LocalEngine } from "@/utils/engines";
 import { getEngineWeightsDir } from "@/utils/directories";
 import { isAndroid } from "@/utils/platform";
@@ -320,9 +320,11 @@ export async function syncBundledAndroidEngines(): Promise<boolean> {
   const store = getDefaultStore();
   let changed = false;
 
-  await store.set(enginesAtom, async (prevPromise) => {
-    const prev = (await prevPromise) ?? [];
-    const next: Engine[] = [...prev];
+  // Wait for engines/engines.json to finish loading from disk before merging bundled engines,
+  // otherwise we would see the initial [] and overwrite the user's saved engine selections.
+  const persisted = (await store.get(enginesStorageAtom)) ?? [];
+  const next: Engine[] = [...persisted];
+  {
 
     if (hasSf) {
       const idx = next.findIndex(isBundledSf19);
@@ -392,16 +394,6 @@ export async function syncBundledAndroidEngines(): Promise<boolean> {
         } else if (mpv.value === 1 || mpv.value === "1") {
           mpv.value = 3;
           settingsChanged = true;
-        }
-        const migrateLc0Loaded =
-          typeof localStorage !== "undefined" &&
-          localStorage.getItem("android-bundled-lc0-loaded-v1") !== "1";
-        if (migrateLc0Loaded && !existing.loaded) {
-          existing.loaded = true;
-          settingsChanged = true;
-        }
-        if (migrateLc0Loaded && typeof localStorage !== "undefined") {
-          localStorage.setItem("android-bundled-lc0-loaded-v1", "1");
         }
         if (bundledWeights.lc0WeightsFile) {
           const current = settings.find((s) => s.name === "WeightsFile");
@@ -535,8 +527,11 @@ export async function syncBundledAndroidEngines(): Promise<boolean> {
       }
     }
 
-    return next;
-  });
+  }
+
+  if (changed) {
+    await store.set(enginesAtom, next);
+  }
 
   if (
     migrateWeights &&

@@ -363,6 +363,14 @@ async downloadFile(id: string, url: string, path: string, token: string | null, 
     else return { status: "error", error: e  as any };
 }
 },
+async httpGet(url: string, headers: ([string, string])[] | null) : Promise<Result<HttpResponse, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("http_get", { url, headers }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async getTournaments(file: string, query: TournamentQuery) : Promise<Result<QueryResponse<Event[]>, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("get_tournaments", { file, query }) };
@@ -670,6 +678,8 @@ name: string;
  * The default value of this string option.
  */
 default: string | null } }
+
+export type HttpResponse = { status: number; ok: boolean; body: string }
 
 /** tauri-specta globals **/
 

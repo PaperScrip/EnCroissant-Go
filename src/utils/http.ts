@@ -1,4 +1,7 @@
 import { getVersion } from "@tauri-apps/api/app";
+import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
+import { commands } from "@/bindings";
+import { isAndroid } from "@/utils/platform";
 
 const APP_NAME = "EnCroissant";
 const APP_REPO = "https://github.com/franciscoBSalgueiro/en-croissant";
@@ -19,4 +22,42 @@ export function apiHeaders(extra?: Record<string, string>): Record<string, strin
         "User-Agent": userAgent,
         ...extra,
     };
+}
+
+export type ApiResponse = {
+    ok: boolean;
+    status: number;
+    statusText: string;
+    url: string;
+    text: () => Promise<string>;
+    json: () => Promise<any>;
+};
+
+/**
+ * Fetches an external HTTP(S) GET endpoint.
+ * On Android, routes through the Rust `http_get` command backed by reqwest + webpki-root-certs
+ * so TLS verification and User-Agent headers work reliably without platform-verifier issues.
+ */
+export async function apiFetch(
+    url: string,
+    init?: { method?: string; headers?: Record<string, string> },
+): Promise<ApiResponse> {
+    const method = (init?.method ?? "GET").toUpperCase();
+    if (isAndroid() && method === "GET") {
+        const headerEntries: [string, string][] = Object.entries(init?.headers ?? {});
+        const res = await commands.httpGet(url, headerEntries.length > 0 ? headerEntries : null);
+        if (res.status === "error") {
+            throw new Error(res.error);
+        }
+        const { status, ok, body } = res.data;
+        return {
+            ok,
+            status,
+            statusText: ok ? "OK" : `HTTP ${status}`,
+            url,
+            text: async () => body,
+            json: async () => JSON.parse(body),
+        };
+    }
+    return tauriFetch(url, init);
 }

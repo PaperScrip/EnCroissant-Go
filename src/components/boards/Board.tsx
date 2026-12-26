@@ -481,20 +481,6 @@ function Board({
             }}
             gap="sm"
           >
-            {showComments &&
-              currentNode.annotations.length > 0 &&
-              currentNode.move &&
-              square !== undefined && (
-                <Box pl="2.5rem" w="100%" h="100%" pos="absolute">
-                  <Box pos="relative" w="100%" h="100%">
-                    <AnnotationHint
-                      orientation={orientation}
-                      square={square}
-                      annotation={currentNode.annotations[0]}
-                    />
-                  </Box>
-                </Box>
-              )}
             <AndroidBoardNav />
             <Box
               className="board-eval-slot"
@@ -545,6 +531,25 @@ function Board({
                 }
               }}
             >
+              {showComments &&
+                currentNode.annotations.length > 0 &&
+                currentNode.move &&
+                square !== undefined && (
+                  <Box
+                    pos="absolute"
+                    style={{
+                      inset: 0,
+                      pointerEvents: "none",
+                      zIndex: 10,
+                    }}
+                  >
+                    <AnnotationHint
+                      orientation={orientation}
+                      square={square}
+                      annotation={currentNode.annotations[0]}
+                    />
+                  </Box>
+                )}
               <PromotionModal
                 pendingMove={pendingMove}
                 cancelMove={() => setPendingMove(null)}

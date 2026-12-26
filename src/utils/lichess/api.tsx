@@ -2,7 +2,6 @@ import type { Color } from "@lichess-org/chessground/types";
 import { notifications } from "@mantine/notifications";
 import { IconX } from "@tabler/icons-react";
 import { resolve } from "@tauri-apps/api/path";
-import { fetch } from "@tauri-apps/plugin-http";
 import { error } from "@tauri-apps/plugin-log";
 import { parseUci } from "chessops";
 import { makeFen } from "chessops/fen";
@@ -17,7 +16,7 @@ import {
 } from "@/bindings";
 import { parsePGN, uciNormalize } from "@/utils/chess";
 import { positionFromFen } from "@/utils/chessops";
-import { apiHeaders } from "@/utils/http";
+import { apiFetch, apiHeaders, type ApiResponse } from "@/utils/http";
 import {
   getLichessGamesQueryParams,
   getMasterGamesQueryParams,
@@ -209,21 +208,34 @@ export async function getLichessAccount({
   token?: string;
   username?: string;
 }): Promise<LichessAccount | null> {
-  let response: Response;
-  if (token) {
-    response = await fetch(`${baseURL}/account`, {
-      method: "GET",
-      headers: apiHeaders({ Authorization: `Bearer ${token}` }),
+  const cleanUser = username?.trim();
+  let response: ApiResponse;
+  try {
+    if (token) {
+      response = await apiFetch(`${baseURL}/account`, {
+        method: "GET",
+        headers: apiHeaders({ Authorization: `Bearer ${token}` }),
+      });
+    } else {
+      const url = `${baseURL}/user/${encodeURIComponent(cleanUser ?? "")}`;
+      response = await apiFetch(url, { headers: apiHeaders() });
+    }
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    error(`Network error fetching Lichess account: ${msg}`);
+    notifications.show({
+      title: "Failed to fetch Lichess account",
+      message: msg,
+      color: "red",
+      icon: <IconX />,
     });
-  } else {
-    const url = `${baseURL}/user/${username}`;
-    response = await fetch(url, { headers: apiHeaders() });
+    return null;
   }
   if (!response.ok) {
     error(`Failed to fetch Lichess account: ${response.status} ${response.url}`);
     notifications.show({
       title: "Failed to fetch Lichess account",
-      message: `Could not find account "${username}" on lichess.org`,
+      message: `Could not find account "${cleanUser ?? ""}" on lichess.org (HTTP ${response.status})`,
       color: "red",
       icon: <IconX />,
     });
@@ -310,7 +322,7 @@ async function getCloudEvaluation(fen: string, multipv: number): Promise<Lichess
   url.searchParams.append("fen", fen);
   url.searchParams.append("multiPv", multipv.toString());
 
-  const response = await fetch(url.toString(), { headers: apiHeaders() });
+  const response = await apiFetch(url.toString(), { headers: apiHeaders() });
   const data = (await response.json()) as LichessCloudData;
   cache.set(`${fen}-${multipv}`, data);
   return data;
@@ -327,7 +339,7 @@ export async function getLichessGames(
       () => `${explorerURL}/lichess?${getLichessGamesQueryParams(fen, options)}`,
     )
     .otherwise(() => `${explorerURL}/player?${getLichessGamesQueryParams(fen, options)}`);
-  const res = await fetch(url, {
+  const res = await apiFetch(url, {
     headers: apiHeaders(
       token
         ? {
@@ -348,7 +360,7 @@ export async function getMasterGames(
   token?: string,
 ): Promise<PositionData> {
   const url = `${explorerURL}/masters?${getMasterGamesQueryParams(fen, options)}`;
-  const res = await fetch(url, {
+  const res = await apiFetch(url, {
     headers: apiHeaders(
       token
         ? {
@@ -364,7 +376,7 @@ export async function getMasterGames(
 }
 
 export async function getPlayerGames(fen: string, player: string, color: Color, token?: string) {
-  const res = await fetch(`${explorerURL}/player?fen=${fen}&player=${player}&color=${color}`, {
+  const res = await apiFetch(`${explorerURL}/player?fen=${fen}&player=${player}&color=${color}`, {
     headers: apiHeaders(
       token
         ? {
@@ -407,7 +419,7 @@ export async function downloadLichess(
 }
 
 export async function getLichessGame(gameId: string): Promise<string> {
-  const response = await fetch(`https://lichess.org/game/export/${gameId.slice(0, 8)}`);
+  const response = await apiFetch(`https://lichess.org/game/export/${gameId.slice(0, 8)}`);
   if (!response.ok) {
     throw new Error(`Failed to load lichess game ${gameId} - ${response.statusText}`);
   }
@@ -415,7 +427,7 @@ export async function getLichessGame(gameId: string): Promise<string> {
 }
 
 export async function getTablebaseInfo(fen: string): Promise<TablebaseData> {
-  const res = await fetch(`${tablebaseURL}/standard?fen=${fen}`, {
+  const res = await apiFetch(`${tablebaseURL}/standard?fen=${fen}`, {
     headers: apiHeaders(),
   });
   if (!res.ok) {
@@ -426,7 +438,7 @@ export async function getTablebaseInfo(fen: string): Promise<TablebaseData> {
 
 export async function getFidePlayer(query: string) {
   if (!Number.isNaN(Number(query))) {
-    const res = await fetch(`${baseURL}/fide/player/${query}`, {
+    const res = await apiFetch(`${baseURL}/fide/player/${query}`, {
       headers: apiHeaders({
         Accept: "application/json",
       }),
@@ -435,7 +447,7 @@ export async function getFidePlayer(query: string) {
       return await res.json();
     }
   } else {
-    const res = await fetch(`${baseURL}/fide/player?q=${query}`, {
+    const res = await apiFetch(`${baseURL}/fide/player?q=${query}`, {
       headers: apiHeaders({
         Accept: "application/json",
       }),

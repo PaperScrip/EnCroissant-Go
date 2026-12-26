@@ -21,6 +21,9 @@ use crate::AppState;
 /// HTTP client that verifies TLS with the bundled Mozilla root certificates instead of
 /// `rustls-platform-verifier` (reqwest 0.13 default), which panics on Android because it is
 /// never initialised with the Android `Context`.
+const DEFAULT_USER_AGENT: &str =
+    "EnCroissant/0.16.2 (https://github.com/franciscoBSalgueiro/en-croissant)";
+
 pub fn http_client() -> Result<Client, Error> {
     let roots = webpki_root_certs::TLS_SERVER_ROOT_CERTS
         .iter()
@@ -28,8 +31,49 @@ pub fn http_client() -> Result<Client, Error> {
         .collect::<Result<Vec<_>, _>>()?;
     Client::builder()
         .tls_certs_only(roots)
+        .user_agent(DEFAULT_USER_AGENT)
         .build()
         .map_err(|e| Error::Message(format!("Failed to build HTTP client: {e}")))
+}
+
+#[derive(serde::Serialize, Type)]
+pub struct HttpResponse {
+    pub status: u16,
+    pub ok: bool,
+    pub body: String,
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn http_get(
+    url: String,
+    headers: Option<Vec<(String, String)>>,
+) -> Result<HttpResponse, Error> {
+    let client = http_client()?;
+    let mut req = client.get(&url);
+    if let Some(hdrs) = headers {
+        let mut header_map = HeaderMap::new();
+        for (k, v) in hdrs {
+            if let (Ok(name), Ok(val)) = (
+                reqwest::header::HeaderName::from_bytes(k.as_bytes()),
+                reqwest::header::HeaderValue::from_str(&v),
+            ) {
+                header_map.insert(name, val);
+            }
+        }
+        req = req.headers(header_map);
+    }
+    let res = req
+        .send()
+        .await
+        .map_err(|e| Error::Message(format!("HTTP GET failed for {url}: {e}")))?;
+    let status = res.status().as_u16();
+    let ok = res.status().is_success();
+    let body = res
+        .text()
+        .await
+        .map_err(|e| Error::Message(format!("Failed to read response body for {url}: {e}")))?;
+    Ok(HttpResponse { status, ok, body })
 }
 
 #[tauri::command]

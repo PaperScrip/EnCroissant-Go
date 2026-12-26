@@ -168,14 +168,14 @@ const enginesSchema = zodArray(engineSchema).transform((engines) => {
     });
 });
 
-export const enginesAtom = unwrap(
-    atomWithStorage<Engine[]>(
-        "engines/engines.json",
-        [],
-        createAsyncZodStorage(enginesSchema, enginesFileStorage) as AsyncStorage<Engine[]>,
-    ),
-    (prev) => prev,
+export const enginesStorageAtom = atomWithStorage<Engine[]>(
+    "engines/engines.json",
+    [],
+    createAsyncZodStorage(enginesSchema, enginesFileStorage) as AsyncStorage<Engine[]>,
+    { getOnInit: true },
 );
+
+export const enginesAtom = unwrap(enginesStorageAtom, (prev) => prev);
 
 // Settings
 

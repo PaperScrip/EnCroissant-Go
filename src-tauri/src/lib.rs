@@ -64,7 +64,7 @@ use crate::{
         delete_duplicated_games, edit_db_info, get_db_info, get_games, get_players, merge_players,
         write_db_game,
     },
-    fs::{download_file, file_exists, get_file_metadata, get_file_size},
+    fs::{download_file, file_exists, get_file_metadata, get_file_size, http_get},
     opening::{
         get_opening_from_fen, get_opening_from_fens, get_opening_from_name, search_opening_name,
     },
@@ -168,6 +168,7 @@ pub fn run() {
             authenticate,
             write_game,
             download_file,
+            http_get,
             get_tournaments,
             get_db_info,
             get_games,

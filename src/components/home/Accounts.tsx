@@ -66,20 +66,28 @@ function Accounts() {
     });
   }
 
-  async function addChessCom(player: string, username: string) {
-    const p = player !== "" ? player : username;
-    const stats = await getChessComAccount(username);
+  async function addChessCom(player: string, username: string): Promise<boolean> {
+    const cleanUsername = username.trim();
+    const cleanPlayer = player.trim();
+    if (!cleanUsername) return false;
+    const p = cleanPlayer !== "" ? cleanPlayer : cleanUsername;
+    const stats = await getChessComAccount(cleanUsername);
     if (!stats) {
-      return;
+      return false;
     }
-    addChessComSession(p, { username, stats });
+    addChessComSession(p, { username: cleanUsername, stats });
+    return true;
   }
 
-  async function addLichessNoLogin(player: string, username: string) {
-    const p = player !== "" ? player : username;
-    const account = await getLichessAccount({ username });
-    if (!account) return;
-    addLichessSession(p, { username, account });
+  async function addLichessNoLogin(player: string, username: string): Promise<boolean> {
+    const cleanUsername = username.trim();
+    const cleanPlayer = player.trim();
+    if (!cleanUsername) return false;
+    const p = cleanPlayer !== "" ? cleanPlayer : cleanUsername;
+    const account = await getLichessAccount({ username: cleanUsername });
+    if (!account) return false;
+    addLichessSession(p, { username: account.username || cleanUsername, account });
+    return true;
   }
 
   async function onLichessAuthentication(token: string) {
@@ -97,27 +105,30 @@ function Accounts() {
     username: string,
     withLogin: boolean,
     personalToken?: string,
-  ) {
+  ): Promise<boolean> {
+    const cleanUsername = username.trim();
+    const cleanPlayer = player.trim();
     const trimmedToken = personalToken?.trim();
     if (trimmedToken) {
       const account =
         (await getLichessAccount({ token: trimmedToken })) ??
-        (username ? await getLichessAccount({ username }) : null);
-      if (!account) return;
-      const resolvedUsername = account.username || username;
-      const p = player !== "" ? player : resolvedUsername;
+        (cleanUsername ? await getLichessAccount({ username: cleanUsername }) : null);
+      if (!account) return false;
+      const resolvedUsername = account.username || cleanUsername;
+      const p = cleanPlayer !== "" ? cleanPlayer : resolvedUsername;
       addLichessSession(p, {
         accessToken: trimmedToken,
         username: resolvedUsername,
         account,
       });
-      return;
+      return true;
     }
     if (withLogin) {
-      sessionStorage.setItem("lichess_player_alias", player);
-      return await commands.authenticate(username);
+      sessionStorage.setItem("lichess_player_alias", cleanPlayer);
+      await commands.authenticate(cleanUsername);
+      return true;
     }
-    return await addLichessNoLogin(player, username);
+    return await addLichessNoLogin(cleanPlayer, cleanUsername);
   }
 
   useEffect(() => {
@@ -177,8 +188,8 @@ function AccountModal({
     username: string,
     withLogin: boolean,
     personalToken?: string,
-  ) => void;
-  addChessCom: (player: string, username: string) => void;
+  ) => Promise<boolean>;
+  addChessCom: (player: string, username: string) => Promise<boolean>;
 }) {
   const { t } = useTranslation();
   const sessions = useAtomValue(sessionsAtom);
@@ -187,19 +198,29 @@ function AccountModal({
   const [website, setWebsite] = useState<"lichess" | "chesscom">("lichess");
   const [withLogin, setWithLogin] = useState(false);
   const [personalToken, setPersonalToken] = useState("");
+  const [submitting, setSubmitting] = useState(false);
   const android = isAndroid();
 
   const players = new Set(
     sessions.map((s) => s.player || s.lichess?.username || s.chessCom?.username || ""),
   );
 
-  function addAccount() {
-    if (website === "lichess") {
-      addLichess(player, username, withLogin, personalToken);
-    } else {
-      addChessCom(player, username);
+  async function addAccount() {
+    if (submitting) return;
+    setSubmitting(true);
+    try {
+      const ok =
+        website === "lichess"
+          ? await addLichess(player, username, withLogin, personalToken)
+          : await addChessCom(player, username);
+      if (ok) {
+        setUsername("");
+        setPersonalToken("");
+        setOpen(false);
+      }
+    } finally {
+      setSubmitting(false);
     }
-    setOpen(false);
   }
 
   return (
@@ -272,7 +293,7 @@ function AccountModal({
               />
             </>
           )}
-          <Button mt="1rem" type="submit">
+          <Button mt="1rem" type="submit" loading={submitting}>
             {t("Common.Add")}
           </Button>
         </Stack>

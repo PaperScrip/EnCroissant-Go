@@ -2,14 +2,13 @@ import { notifications } from "@mantine/notifications";
 import { IconX } from "@tabler/icons-react";
 import { resolve } from "@tauri-apps/api/path";
 import { writeTextFile } from "@tauri-apps/plugin-fs";
-import { fetch } from "@tauri-apps/plugin-http";
 import { error, info } from "@tauri-apps/plugin-log";
 import { Chess } from "chessops";
 import { ChildNode, defaultGame, makePgn, type PgnNodeData } from "chessops/pgn";
 import { makeSan } from "chessops/san";
 import { z } from "zod";
 import { events } from "@/bindings";
-import { apiHeaders } from "@/utils/http";
+import { apiFetch, apiHeaders, type ApiResponse } from "@/utils/http";
 import { getDatabasesDir } from "../directories";
 import { decodeTCN } from "./tcn";
 
@@ -64,13 +63,27 @@ const ChessComGames = z.object({
 });
 
 export async function getChessComAccount(player: string): Promise<ChessComStats | null> {
-  const url = `${baseURL}/pub/player/${player.toLowerCase()}/stats`;
-  const response = await fetch(url, { headers: apiHeaders(), method: "GET" });
+  const cleanPlayer = player.trim();
+  const url = `${baseURL}/pub/player/${encodeURIComponent(cleanPlayer.toLowerCase())}/stats`;
+  let response: ApiResponse;
+  try {
+    response = await apiFetch(url, { headers: apiHeaders(), method: "GET" });
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    error(`Network error fetching Chess.com account: ${msg}`);
+    notifications.show({
+      title: "Failed to fetch Chess.com account",
+      message: msg,
+      color: "red",
+      icon: <IconX />,
+    });
+    return null;
+  }
   if (!response.ok) {
     error(`Failed to fetch Chess.com account: ${response.status} ${response.url}`);
     notifications.show({
       title: "Failed to fetch Chess.com account",
-      message: `Could not find account "${player}" on chess.com`,
+      message: `Could not find account "${cleanPlayer}" on chess.com (HTTP ${response.status})`,
       color: "red",
       icon: <IconX />,
     });
@@ -84,7 +97,7 @@ export async function getChessComAccount(player: string): Promise<ChessComStats 
     );
     notifications.show({
       title: "Failed to fetch Chess.com account",
-      message: `Invalid response for "${player}" on chess.com`,
+      message: `Invalid response for "${cleanPlayer}" on chess.com`,
       color: "red",
       icon: <IconX />,
     });
@@ -94,8 +107,11 @@ export async function getChessComAccount(player: string): Promise<ChessComStats 
 }
 
 async function getGameArchives(player: string) {
-  const url = `${baseURL}/pub/player/${player}/games/archives`;
-  const response = await fetch(url, { headers: apiHeaders(), method: "GET" });
+  const url = `${baseURL}/pub/player/${encodeURIComponent(player.trim().toLowerCase())}/games/archives`;
+  const response = await apiFetch(url, { headers: apiHeaders(), method: "GET" });
+  if (!response.ok) {
+    throw new Error(`Failed to fetch Chess.com archives for "${player}" (HTTP ${response.status})`);
+  }
   return (await response.json()) as Archive;
 }
 
@@ -116,7 +132,7 @@ export async function downloadChessCom(player: string, timestamp: number | null)
 
   for (const archive of filteredArchives) {
     info(`Fetching games for ${player} from ${archive}`);
-    const response = await fetch(archive, {
+    const response = await apiFetch(archive, {
       headers: apiHeaders(),
       method: "GET",
     });
@@ -186,7 +202,7 @@ export async function getChesscomGame(gameURL: string) {
   const gameType = match[1] || "live";
   const gameId = match[2];
 
-  const response = await fetch(`https://www.chess.com/callback/${gameType}/game/${gameId}`, {
+  const response = await apiFetch(`https://www.chess.com/callback/${gameType}/game/${gameId}`, {
     headers: apiHeaders(),
     method: "GET",
   });
