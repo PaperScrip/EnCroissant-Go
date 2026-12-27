@@ -2200,3 +2200,16 @@ mod tests {
         );
     }
 }
+
+
+/// Whether a database already stores a game whose Site header equals `site`.
+pub fn database_has_site(state: &AppState, path: &Path, site: &str) -> Result<bool, Error> {
+    let pool = get_duckdb_pool(state, path)?;
+    let db = pool.get()?;
+    let count: i64 = db.query_row(
+        "SELECT COUNT(*) FROM games WHERE site = ?",
+        duckdb::params![site],
+        |row| row.get(0),
+    )?;
+    Ok(count > 0)
+}

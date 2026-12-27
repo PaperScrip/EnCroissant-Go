@@ -49,10 +49,17 @@ function GameInfo({
       {event}
     </Text>
   ) : (
-    <input
+    <textarea
+      rows={1}
       className={cx(classes.input, classes.event)}
       value={event}
       placeholder={simplified ? "Enter Opening Title" : "Unknown Event"}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          e.currentTarget.blur();
+        }
+      }}
       onChange={(e) => {
         setHeaders({ ...headers, event: e.currentTarget.value });
         changeTitle?.(e.currentTarget.value);

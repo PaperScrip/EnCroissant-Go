@@ -13,6 +13,7 @@ mod pgn;
 mod progress;
 mod puzzle;
 mod sound;
+mod lichess_watch;
 
 /// Android: the app's persistent data directory (same as the frontend appDataDir()).
 #[cfg(target_os = "android")]
@@ -189,7 +190,10 @@ pub fn run() {
             get_game_engine_logs,
             get_progress,
             clear_progress,
-            get_sound_server_port
+            get_sound_server_port,
+            lichess_watch::lichess_watch_stream,
+            lichess_watch::lichess_watch_stop,
+            lichess_watch::local_db_has_site
         ))
         .events(tauri_specta::collect_events!(
             BestMovesPayload,

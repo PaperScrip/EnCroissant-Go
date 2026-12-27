@@ -34,6 +34,7 @@ import {
     masterOptionsSchema,
 } from "@/utils/lichess/explorer";
 import { getWinChance, normalizeScore } from "@/utils/score";
+import { getWatchTab } from "@/utils/lichess/watch";
 import { genID, type Tab, tabSchema } from "@/utils/tabs";
 import { getEnginesDir } from "../utils/directories";
 import type { Session } from "../utils/session";
@@ -66,6 +67,8 @@ export const tabsAtom = atomWithStorage<Tab[]>(
     [firstTab],
     createZodStorage(z.array(tabSchema), sessionStorage),
 );
+
+export { watchStatesAtom } from "@/utils/lichess/watch";
 
 export const activeTabAtom = atomWithStorage<string | null>(
     "activeTab",
@@ -430,8 +433,8 @@ export const currentShowVariationsAtom = tabValue(showVariationsFamily);
 
 // A board shows the tab chosen in Settings until another one is picked (repertoires open
 // on "practice")
-export const tabFamily = atomFamily((_tab: string) =>
-    atomWithDefault<string>((get) => get(defaultPanelTabAtom)),
+export const tabFamily = atomFamily((tab: string) =>
+    atomWithDefault<string>((get) => (getWatchTab(tab) ? "analysis" : get(defaultPanelTabAtom))),
 );
 export const currentTabSelectedAtom = tabValue(tabFamily);
 

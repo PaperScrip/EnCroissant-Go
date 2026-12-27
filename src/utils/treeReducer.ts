@@ -29,6 +29,8 @@ export interface TreeNode {
     unknownNags?: number[];
     // Raw PGN comments before the first move of this variation.
     startingComments?: string[];
+    // Engine recommendation arrow recorded during Lichess spectator mode.
+    watchRec?: { orig: string; dest: string } | null;
 }
 
 export type ListNode = {

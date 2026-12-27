@@ -47,6 +47,8 @@ import Board from "./Board";
 import BoardControls from "./BoardControls";
 import EditingCard from "./EditingCard";
 import EvalListener from "./EvalListener";
+import { LichessWatchController } from "../watch/LichessWatchController";
+import { LichessWatchStatus } from "../watch/LichessWatchStatus";
 
 function BoardAnalysis() {
   const { t } = useTranslation();
@@ -234,6 +236,7 @@ function BoardAnalysis() {
   return (
     <>
       <EvalListener />
+      {currentTab && <LichessWatchController tabId={currentTab.value} />}
       <Portal target="#left" style={{ height: "100%" }}>
         <Board
           practicing={practicing}
@@ -272,6 +275,7 @@ function BoardAnalysis() {
               },
             }}
           >
+            <LichessWatchStatus />
             <Tabs.List grow className="board-main-tabs">
               {isCompact && (
                 <Tabs.Tab value="moves" leftSection={<IconFileText size="1rem" />}>

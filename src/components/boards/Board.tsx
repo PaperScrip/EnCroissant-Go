@@ -64,6 +64,7 @@ import FideInfo from "../databases/FideInfo";
 import { updateCardPerformance } from "../files/opening";
 import { arrowColors } from "../panels/analysis/BestMoves";
 import AnnotationHint from "./AnnotationHint";
+import { WatchPauseButton } from "../watch/WatchPauseButton";
 import { BoardBar } from "./BoardBar";
 import Clock from "./Clock";
 import EvalBar from "./EvalBar";
@@ -91,6 +92,7 @@ function AndroidBoardNav() {
       <ActionIcon variant="default" size="lg" onClick={end} aria-label="Last move">
         <IconChevronsRight />
       </ActionIcon>
+      <WatchPauseButton />
     </div>
   );
 }
@@ -594,6 +596,13 @@ function Board({
                 }
               }}
             >
+              {currentNode.watchRec && (
+                <WatchRecArrowLayer
+                  rec={currentNode.watchRec}
+                  orientation={orientation}
+                  rect={annotationRect}
+                />
+              )}
               {showComments &&
                 currentNode.annotations.length > 0 &&
                 currentNode.move &&
@@ -766,6 +775,89 @@ function Board({
       <FideInfo opened={whiteFideOpen} setOpened={setWhiteFideOpen} name={headers.white} />
       <FideInfo opened={blackFideOpen} setOpened={setBlackFideOpen} name={headers.black} />
     </>
+  );
+}
+
+
+function WatchRecArrowLayer({
+  rec,
+  orientation,
+  rect,
+}: {
+  rec: { orig: string; dest: string };
+  orientation: "white" | "black";
+  rect: { left: number; top: number; width: number; height: number } | null;
+}) {
+  const coords = (sq: string) => {
+    const file = sq.charCodeAt(0) - 97;
+    const rank = Number(sq[1]) - 1;
+    if (orientation === "white") {
+      return { x: file + 0.5, y: 7 - rank + 0.5 };
+    }
+    return { x: 7 - file + 0.5, y: rank + 0.5 };
+  };
+  const from = coords(rec.orig);
+  const to = coords(rec.dest);
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const len = Math.hypot(dx, dy);
+  if (len < 0.01) return null;
+  const ux = dx / len;
+  const uy = dy / len;
+  const headLen = 0.38;
+  const headHalfW = 0.24;
+  // Slightly inset tip so it sits cleanly inside destination square
+  const tipX = to.x - ux * 0.08;
+  const tipY = to.y - uy * 0.08;
+  const baseX = tipX - ux * headLen;
+  const baseY = tipY - uy * headLen;
+  const leftX = baseX - uy * headHalfW;
+  const leftY = baseY + ux * headHalfW;
+  const rightX = baseX + uy * headHalfW;
+  const rightY = baseY - ux * headHalfW;
+  return (
+    <Box
+      pos="absolute"
+      style={
+        rect
+          ? {
+              left: rect.left,
+              top: rect.top,
+              width: rect.width,
+              height: rect.height,
+              pointerEvents: "none",
+              zIndex: 9,
+            }
+          : {
+              inset: 0,
+              pointerEvents: "none",
+              zIndex: 9,
+            }
+      }
+    >
+      <svg
+        className="watch-rec-arrow-layer"
+        data-watch-rec={`${rec.orig}${rec.dest}`}
+        viewBox="0 0 8 8"
+        style={{ width: "100%", height: "100%", display: "block", overflow: "visible" }}
+      >
+        <g opacity={0.7}>
+          <line
+            x1={from.x}
+            y1={from.y}
+            x2={baseX}
+            y2={baseY}
+            stroke="#90EE90"
+            strokeWidth={0.18}
+            strokeLinecap="round"
+          />
+          <polygon
+            points={`${tipX},${tipY} ${leftX},${leftY} ${rightX},${rightY}`}
+            fill="#90EE90"
+          />
+        </g>
+      </svg>
+    </Box>
   );
 }
 

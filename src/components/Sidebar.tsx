@@ -9,11 +9,14 @@ import {
   IconLayoutSidebarLeftCollapse,
   IconLayoutSidebarLeftExpand,
   IconSettings,
+  IconSearch,
   IconUser,
 } from "@tabler/icons-react";
 import { Link, useMatchRoute } from "@tanstack/react-router";
 import cx from "clsx";
 import { useTranslation } from "react-i18next";
+import { useState } from "react";
+import { LichessWatchModal } from "./watch/LichessWatchModal";
 import { isMobile } from "@/utils/platform";
 import classes from "./Sidebar.module.css";
 
@@ -77,6 +80,7 @@ export function SideBar({
 }) {
   const { t } = useTranslation();
   const mobile = isMobile();
+  const [watchOpen, setWatchOpen] = useState(false);
 
   const handleNavigate = () => {
     if (mobile && expanded && onToggleExpand) {
@@ -122,7 +126,23 @@ export function SideBar({
         <Stack justify="center" gap={0}>
           {links}
         </Stack>
+        <UnstyledButton
+          className={cx(classes.link, "lichess-watch-link", { [classes.linkExpanded]: expanded })}
+          aria-label="Lichess 观战"
+          onClick={() => {
+            setWatchOpen(true);
+            handleNavigate();
+          }}
+        >
+          <IconSearch size="1.35rem" stroke={1.6} style={{ flexShrink: 0 }} />
+          {expanded && (
+            <Text size="sm" fw={500} truncate className={classes.label}>
+              观战
+            </Text>
+          )}
+        </UnstyledButton>
       </AppShellSection>
+      <LichessWatchModal opened={watchOpen} onClose={() => setWatchOpen(false)} />
       <AppShellSection>
         <Stack justify="center" gap={0}>
           <NavbarLink

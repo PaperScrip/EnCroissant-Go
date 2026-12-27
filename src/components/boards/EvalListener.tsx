@@ -33,6 +33,7 @@ import {
   stopEngine,
 } from "@/utils/engines";
 import { getBestMoves as lichessGetBestMoves } from "@/utils/lichess/api";
+import { getWatchAnnotator } from "@/utils/lichess/watchAnnotate";
 import { useThrottledEffect } from "@/utils/misc";
 import { TreeStateContext } from "../common/TreeStateContext";
 
@@ -180,6 +181,9 @@ function EngineListener({
           if (shouldSetScore) {
             setScore(ev[0].score);
           }
+          if (!threat && activeTab && searchingFen === fen) {
+            getWatchAnnotator(activeTab)?.recordLive(engine.id, searchingMoves, ev);
+          }
         });
       }
     });
@@ -259,6 +263,9 @@ function EngineListener({
                   return newMap;
                 });
                 setProgress(progress);
+                if (!threat && activeTab && searchingFen === fen && bestMoves.length > 0) {
+                  getWatchAnnotator(activeTab)?.recordLive(engine.id, searchingMoves, bestMoves);
+                }
               }
             })
             .catch((err: unknown) => {

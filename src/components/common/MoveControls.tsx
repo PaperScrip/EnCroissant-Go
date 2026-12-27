@@ -12,6 +12,7 @@ import { useStore } from "zustand";
 import { useDeleteMove } from "@/hooks/useDeleteMove";
 import { keyMapAtom } from "@/state/keybinds";
 import { TreeStateContext } from "./TreeStateContext";
+import { WatchPauseButton } from "../watch/WatchPauseButton";
 
 function MoveControls({ readOnly }: { readOnly?: boolean }) {
   const store = useContext(TreeStateContext)!;
@@ -54,6 +55,7 @@ function MoveControls({ readOnly }: { readOnly?: boolean }) {
       <ActionIcon variant="default" size="lg" onClick={end}>
         <IconChevronsRight />
       </ActionIcon>
+      <WatchPauseButton />
     </Group>
   );
 }
