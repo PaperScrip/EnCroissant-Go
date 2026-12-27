@@ -380,6 +380,34 @@ export async function syncBundledAndroidEngines(): Promise<boolean> {
         changed = true;
         info(`Auto-registered bundled Stockfish 19: ${sfPath}`);
       }
+    } else {
+      // Upgrade from a Stockfish build to a package without libstockfish.so:
+      // drop only the bundled entry. A Stockfish the user added from another path stays.
+      const staleBundledSf = next.filter(
+        (engine) =>
+          engine.type === "local" &&
+          (engine.id === BUNDLED_SF19_ID || engine.path === sfPath),
+      );
+      if (staleBundledSf.length > 0) {
+        const removedLoaded = staleBundledSf.some((engine) => engine.loaded);
+        for (let i = next.length - 1; i >= 0; i--) {
+          const engine = next[i];
+          if (
+            engine.type === "local" &&
+            (engine.id === BUNDLED_SF19_ID || engine.path === sfPath)
+          ) {
+            next.splice(i, 1);
+          }
+        }
+        changed = true;
+        info("Removed bundled Stockfish 19 because it is not included in this package");
+        if (removedLoaded && !next.some((engine) => engine.loaded)) {
+          const fallbackIndex = next.findIndex((engine) => engine.type === "local");
+          if (fallbackIndex >= 0) {
+            next[fallbackIndex] = { ...next[fallbackIndex], loaded: true };
+          }
+        }
+      }
     }
 
     if (hasLc0) {

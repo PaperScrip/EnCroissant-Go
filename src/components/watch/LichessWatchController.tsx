@@ -12,7 +12,9 @@ import {
   withLc0AnalysisWeights,
 } from "@/utils/lc0AnalysisWeights";
 import {
+  getWatchLiveSans,
   getWatchTab,
+  liveLinePath,
   setWatchSession,
   WatchSession,
   type WatchUiState,
@@ -25,7 +27,9 @@ import {
 import type { TreeNode } from "@/utils/treeReducer";
 import { TreeStateContext } from "../common/TreeStateContext";
 
-function mainLineLen(root: TreeNode): number {
+function mainLineLen(root: TreeNode, tabId: string): number {
+  const live = getWatchLiveSans(tabId);
+  if (live) return liveLinePath(root, live).length;
   let n = 0;
   let cur = root;
   while (cur.children.length > 0) {
@@ -120,9 +124,9 @@ export function LichessWatchController({ tabId }: { tabId: string }) {
     setWatchAnnotator(tabId, liveAnnotator);
     setAnnotator(liveAnnotator);
 
-    let lastLen = mainLineLen(store.getState().root);
+    let lastLen = mainLineLen(store.getState().root, tabId);
     const unsubTree = store.subscribe((state) => {
-      const len = mainLineLen(state.root);
+      const len = mainLineLen(state.root, tabId);
       if (len !== lastLen) {
         lastLen = len;
         liveAnnotator.onTreeChange();

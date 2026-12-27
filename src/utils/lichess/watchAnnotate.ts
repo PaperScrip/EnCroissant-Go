@@ -1,4 +1,6 @@
-import { makeSquare, makeUci, parseUci } from "chessops";
+import { getWatchLiveSans } from "./watch";
+import { makeSquare, makeUci, type Move, parseUci } from "chessops";
+import { type Chess, normalizeMove } from "chessops/chess";
 import { produce } from "immer";
 import type { BestMoves } from "@/bindings";
 import { commands } from "@/bindings";
@@ -121,9 +123,23 @@ export function isSacrifice(prevFen: string, nextFen: string): boolean {
   return prevEval > curEval + 100;
 }
 
-function mainLine(root: TreeNode): TreeNode[] {
+/**
+ * Nodes of the spectated game's live line. Follows the recorded live moves by SAN so
+ * that moves the spectator played (side variations) are never mistaken for game moves.
+ * Falls back to children[0] when the tab has no recorded live line.
+ */
+function mainLine(root: TreeNode, liveSans: string[] | null = null): TreeNode[] {
   const nodes = [root];
   let node = root;
+  if (liveSans) {
+    for (const san of liveSans) {
+      const i = node.children.findIndex((c) => c.san === san);
+      if (i < 0) break;
+      node = node.children[i];
+      nodes.push(node);
+    }
+    return nodes;
+  }
   while (node.children.length > 0) {
     node = node.children[0];
     nodes.push(node);
@@ -131,9 +147,8 @@ function mainLine(root: TreeNode): TreeNode[] {
   return nodes;
 }
 
-function uciOf(node: TreeNode): string | null {
-  if (!node.move || !("from" in node.move)) return null;
-  return makeUci(node.move);
+function canonicalUci(pos: Chess | null, move: Move): string {
+  return makeUci(pos ? normalizeMove(pos, move) : move);
 }
 
 function sameMove(a: string, b: string): boolean {
@@ -141,13 +156,39 @@ function sameMove(a: string, b: string): boolean {
   return a.slice(0, 4) === b.slice(0, 4) && (a[4] ?? "") === (b[4] ?? "");
 }
 
+function sameMoveInPos(pos: Chess | null, a: Move | null, b: Move | null): boolean {
+  if (!a || !b) return false;
+  return sameMove(canonicalUci(pos, a), canonicalUci(pos, b));
+}
+
 function matchesMainLinePrefix(nodes: TreeNode[], moves: string[]): boolean {
   if (moves.length >= nodes.length) return false;
+  const [pos] = positionFromFen(nodes[0].fen);
   for (let i = 0; i < moves.length; i++) {
-    const u = uciOf(nodes[i + 1]);
-    if (!u || !sameMove(u, moves[i])) return false;
+    const nodeMove = nodes[i + 1].move;
+    const engineMove = parseUci(moves[i]);
+    if (!nodeMove || !engineMove) return false;
+    if (!sameMoveInPos(pos, nodeMove, engineMove)) return false;
+    pos?.play(nodeMove);
   }
   return true;
+}
+
+/** Converts a UCI move to board arrow endpoints, mapping king-onto-rook castling to the king's landing square. */
+function recArrowForMove(pos: Chess | null, bestUci: string): { orig: string; dest: string } | null {
+  const m = parseUci(bestUci);
+  if (!m || !("from" in m)) return null;
+  const orig = makeSquare(m.from);
+  let dest = makeSquare(m.to);
+  if (pos) {
+    const piece = pos.board.get(m.from);
+    const target = pos.board.get(m.to);
+    if (piece?.role === "king" && target?.role === "rook" && target.color === piece.color) {
+      const rank = piece.color === "white" ? "1" : "8";
+      dest = (m.to > m.from ? "g" : "c") + rank;
+    }
+  }
+  return orig && dest ? { orig, dest } : null;
 }
 
 /**
@@ -169,6 +210,10 @@ export class WatchAnnotator {
   private lc0Weights:
     | ((base: { name: string; value: string }[]) => Promise<{ name: string; value: string }[]>)
     | null = null;
+
+  private line(root: TreeNode): TreeNode[] {
+    return mainLine(root, getWatchLiveSans(this.tabId));
+  }
 
   constructor(store: TreeStore, tabId: string) {
     this.store = store;
@@ -192,7 +237,7 @@ export class WatchAnnotator {
     const next = engine?.id ?? null;
     this.engine = engine;
     if (next && next !== prev) {
-      const len = mainLine(this.store.getState().root).length - 1;
+      const len = this.line(this.store.getState().root).length - 1;
       this.pendingFrom = len;
       this.analyses.clear();
       this.frozen.clear();
@@ -207,7 +252,7 @@ export class WatchAnnotator {
   /** Live engine output for a position along the main line. */
   recordLive(engineId: string, searchingMoves: string[], best: BestMoves[]) {
     if (this.stopped || !this.engine || engineId !== this.engine.id || best.length === 0) return;
-    const nodes = mainLine(this.store.getState().root);
+    const nodes = this.line(this.store.getState().root);
     if (!matchesMainLinePrefix(nodes, searchingMoves)) return;
     const ply = searchingMoves.length;
     if (this.pendingFrom === null || ply < this.pendingFrom) return;
@@ -228,7 +273,7 @@ export class WatchAnnotator {
     this.working = true;
     try {
       while (!this.stopped && this.engine && this.pendingFrom !== null) {
-        const nodes = mainLine(this.store.getState().root);
+        const nodes = this.line(this.store.getState().root);
         const last = nodes.length - 1;
         // If a large burst of historical moves arrived before any analysis existed,
         // don't launch excessive background searches; start from the recent tail.
@@ -301,12 +346,12 @@ export class WatchAnnotator {
 
   private applyReady() {
     if (!this.engine || this.pendingFrom === null) return;
-    const nodes = mainLine(this.store.getState().root);
+    const nodes = this.line(this.store.getState().root);
     const last = nodes.length - 1;
     type Patch = {
       index: number;
       prevAuto: Annotation | null;
-      annotation: Annotation;
+      annotation: Annotation | null;
       score: BestMoves["score"] | null;
       rec: { orig: string; dest: string } | null;
       freeze: boolean;
@@ -318,18 +363,29 @@ export class WatchAnnotator {
       if (!before) continue;
       const after = this.analyses.get(i);
       const terminal = this.isTerminal(nodes[i]);
-      if (!after && !terminal) continue;
 
-      const played = uciOf(nodes[i]);
+      const [prevPos] = positionFromFen(nodes[i - 1].fen);
+      const playedMove = nodes[i].move;
       const bestUci = before.best[0]?.uciMoves[0];
+      const bestMove = bestUci ? parseUci(bestUci) : null;
       let rec: Patch["rec"] = null;
-      if (played && bestUci && !sameMove(played, bestUci)) {
-        const m = parseUci(bestUci);
-        if (m && "from" in m) {
-          const orig = makeSquare(m.from);
-          const dest = makeSquare(m.to);
-          if (orig && dest) rec = { orig, dest };
+      if (playedMove && bestUci && bestMove && !sameMoveInPos(prevPos, playedMove, bestMove)) {
+        rec = recArrowForMove(prevPos, bestUci);
+      }
+
+      if (!after && !terminal) {
+        const cur = nodes[i].watchRec;
+        if ((cur?.orig ?? null) !== (rec?.orig ?? null) || (cur?.dest ?? null) !== (rec?.dest ?? null)) {
+          patches.push({
+            index: i,
+            prevAuto: null,
+            annotation: null,
+            score: null,
+            rec,
+            freeze: false,
+          });
         }
+        continue;
       }
 
       let annotation: Annotation = "";
@@ -349,7 +405,7 @@ export class WatchAnnotator {
         score = after.best[0].score;
       }
 
-      const freeze = i < last || terminal;
+      const freeze = (Boolean(after) && i < last) || terminal;
       const prevAuto = this.appliedAuto.get(i) ?? null;
       patches.push({ index: i, prevAuto, annotation, score, rec, freeze });
       if (annotation) this.appliedAuto.set(i, annotation);
@@ -360,18 +416,20 @@ export class WatchAnnotator {
 
     const state = this.store.getState();
     const next = produce(state, (draft) => {
-      const list = mainLine(draft.root as TreeNode);
+      const list = this.line(draft.root as TreeNode);
       for (const p of patches) {
         const node = list[p.index];
         if (!node) continue;
         if (p.score) node.score = p.score;
-        if (p.prevAuto && p.prevAuto !== p.annotation) {
-          node.annotations = node.annotations.filter((a) => a !== p.prevAuto);
-        }
-        if (p.annotation && !node.annotations.includes(p.annotation)) {
-          node.annotations = [...node.annotations, p.annotation].sort((a, b) =>
-            ANNOTATION_INFO[a].nag > ANNOTATION_INFO[b].nag ? 1 : -1,
-          );
+        if (p.annotation !== null) {
+          if (p.prevAuto && p.prevAuto !== p.annotation) {
+            node.annotations = node.annotations.filter((a) => a !== p.prevAuto);
+          }
+          if (p.annotation && !node.annotations.includes(p.annotation)) {
+            node.annotations = [...node.annotations, p.annotation].sort((a, b) =>
+              ANNOTATION_INFO[a].nag > ANNOTATION_INFO[b].nag ? 1 : -1,
+            );
+          }
         }
         node.watchRec = p.rec;
       }

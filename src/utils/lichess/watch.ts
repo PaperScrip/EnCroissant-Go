@@ -505,8 +505,8 @@ export class WatchSession {
     playSound(san.includes("x"), san.includes("+"));
     this.liveSans.push(san);
     this.applied = this.liveSans.length;
-    store.setState({ root: next.root, headers: next.headers, dirty: true });
     this.persistLine();
+    store.setState({ root: next.root, headers: next.headers, dirty: true });
 
     const follow = !this.paused && (wasAtLiveEnd || onBranch);
     if (follow) {

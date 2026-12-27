@@ -20,7 +20,9 @@ export function EnginesSelect({
       setEngine(engines[0]);
     } else {
       const updatedEngine = engines.find((e) => e.id === engine.id);
-      if (updatedEngine && updatedEngine !== engine) {
+      if (!updatedEngine) {
+        setEngine(engines[0]);
+      } else if (updatedEngine !== engine) {
         setEngine(updatedEngine);
       }
     }
