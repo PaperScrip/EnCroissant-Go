@@ -76,6 +76,18 @@ function AnalysisRow({
 
   useEffect(() => reset(), [open]);
 
+  // On compact landscape the analysis list is short; an expanded PV lower in the list
+  // (e.g. the second engine) can extend below the visible scroll area. Bring the whole
+  // expanded variation into view when it is expanded.
+  useEffect(() => {
+    if (!open) return;
+    const id = requestAnimationFrame(() => {
+      const row = ref.current?.previousElementSibling as HTMLElement | null;
+      row?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    });
+    return () => cancelAnimationFrame(id);
+  }, [open]);
+
   const [evalDisplay, setEvalDisplay] = useAtom(scoreTypeFamily(engine));
 
   return (
@@ -93,6 +105,7 @@ function AnalysisRow({
           <Flex
             direction="row"
             wrap="wrap"
+            className={open ? "pv-line pv-line-expanded" : "pv-line"}
             style={{
               height: open ? "100%" : 35,
               overflow: "hidden",

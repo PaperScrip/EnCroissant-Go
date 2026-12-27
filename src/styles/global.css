@@ -1363,3 +1363,29 @@ a,
 .lichess-watch-status .mantine-Text-root {
   font-size: 0.68rem;
 }
+
+/* v12: expanding an engine PV did not show the whole variation on compact landscape.
+   Cause 1: the v10 rule `#topRight .mantine-Accordion-content td > div[style*="height"]`
+   forces every PV flex container to 16px. Collapsed rows are later reset to 18px by the
+   v10b `[style*="height: 35px"]` rules, but an expanded row has inline `height: 100%`,
+   so it stayed 16px tall with overflow hidden and only its first wrapped line was visible.
+   Cause 2: the accordion panel/content is capped at max-height 62px (about 3 compact rows),
+   so even a taller expanded row would be cut off.
+   Let an expanded PV size to its wrapped content, and lift the cap while a PV is expanded
+   (the analysis ScrollArea still scrolls if everything does not fit). */
+@media (max-height: 520px) and (orientation: landscape) {
+  #topRight .mantine-Accordion-content td > div.pv-line-expanded {
+    height: auto !important;
+    min-height: 18px;
+    line-height: 18px;
+    align-items: flex-start !important;
+    align-content: flex-start !important;
+    row-gap: 2px;
+    overflow: visible !important;
+  }
+
+  #topRight .mantine-Accordion-panel:has(.pv-line-expanded),
+  #topRight .mantine-Accordion-content:has(.pv-line-expanded) {
+    max-height: none !important;
+  }
+}

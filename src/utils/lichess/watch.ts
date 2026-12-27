@@ -1,10 +1,15 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { parseUci } from "chessops";
+import { makeFen } from "chessops/fen";
+import { makeSan } from "chessops/san";
+import { produce } from "immer";
 import { atom } from "jotai";
 import type { TreeStore } from "@/state/store/tree";
 import { getPGN } from "@/utils/chess";
 import { getDatabasesDir } from "@/utils/directories";
-import type { GameHeaders, TreeNode } from "@/utils/treeReducer";
+import { createNode, getNodeAtPath, type GameHeaders, type TreeNode } from "@/utils/treeReducer";
+import { positionFromFen } from "@/utils/chessops";
+import { playSound } from "@/utils/sound";
 import { resolve } from "@tauri-apps/api/path";
 import { commands } from "@/bindings";
 
@@ -23,6 +28,7 @@ export interface WatchUiState {
   result: string | null;
   saved: "saved" | "exists" | "failed" | null;
   plies: number;
+  liveSans?: string[];
 }
 
 export const watchStatesAtom = atom<Record<string, WatchUiState>>({});
@@ -136,21 +142,66 @@ function playerName(p: Player | undefined): string {
   return "Anonymous";
 }
 
-function samePos(a: number[], b: number[]) {
-  return a.length === b.length && a.every((v, i) => v === b[i]);
+const LOCAL_DB = "local_games.duckdb";
+
+const LINE_KEY = "ec-lichess-watch-lines";
+
+type StoredLine = { sans: string[]; finished: boolean };
+
+function readLines(): Record<string, StoredLine> {
+  try {
+    return JSON.parse(sessionStorage.getItem(LINE_KEY) || "{}");
+  } catch {
+    return {};
+  }
 }
 
-function mainLineEnd(root: TreeNode): number[] {
+function readLine(tabId: string): StoredLine | null {
+  return readLines()[tabId] ?? null;
+}
+
+function writeLine(tabId: string, line: StoredLine) {
+  try {
+    const all = readLines();
+    all[tabId] = line;
+    sessionStorage.setItem(LINE_KEY, JSON.stringify(all));
+  } catch {
+    // ignore storage failures
+  }
+}
+
+/**
+ * Path of the live game's position after the given live moves. The live line is
+ * followed by SAN, not by children[0], so moves the spectator played themselves
+ * never change where the live game is, even while such a move is (temporarily)
+ * the only continuation of the latest live position.
+ */
+export function liveLinePath(root: TreeNode, sans: string[]): number[] {
   const path: number[] = [];
   let node = root;
-  while (node.children.length > 0) {
-    path.push(0);
-    node = node.children[0];
+  for (const san of sans) {
+    const i = node.children.findIndex((c) => c.san === san);
+    if (i < 0) break;
+    path.push(i);
+    node = node.children[i];
   }
   return path;
 }
 
-const LOCAL_DB = "local_games.duckdb";
+/** Live-line SANs recorded for a spectator tab (null if the tab has no record). */
+export function getWatchLiveSans(tabId: string | undefined | null): string[] | null {
+  if (!tabId) return null;
+  const l = readLine(tabId);
+  return l ? l.sans : null;
+}
+
+function isPrefixPath(a: number[], b: number[]) {
+  return a.length <= b.length && a.every((v, i) => v === b[i]);
+}
+
+function samePath(a: number[], b: number[]) {
+  return a.length === b.length && a.every((v, i) => v === b[i]);
+}
 
 export class WatchSession {
   readonly tabId: string;
@@ -172,6 +223,8 @@ export class WatchSession {
   private unsubscribe: (() => void) | null = null;
   private headersSet = false;
   private programmatic = false;
+  /** SANs of the moves actually played in the spectated game (the main line). */
+  private liveSans: string[] = [];
 
   constructor(opts: {
     tabId: string;
@@ -189,18 +242,50 @@ export class WatchSession {
     this.setTabName = opts.setTabName;
   }
 
+  private persistLine() {
+    writeLine(this.tabId, { sans: this.liveSans, finished: this.finished });
+  }
+
+  private liveEnd(root: TreeNode = this.store.getState().root): number[] {
+    return liveLinePath(root, this.liveSans);
+  }
+
   start() {
-    // Count moves already in the tree (e.g. after leaving and returning to the tab).
-    this.applied = mainLineEnd(this.store.getState().root).length;
+    // Restore the live line recorded earlier (e.g. after leaving and returning to the tab).
+    const root = this.store.getState().root;
+    const stored = readLine(this.tabId);
+    if (stored) {
+      this.liveSans = [...stored.sans];
+      if (stored.finished) this.finished = true;
+    } else {
+      // No record: fall back to the main line (tabs opened before this record existed).
+      const sans: string[] = [];
+      let node = root;
+      while (node.children.length > 0) {
+        node = node.children[0];
+        if (node.san) sans.push(node.san);
+      }
+      this.liveSans = sans;
+    }
+    // Drop recorded moves that are no longer in the tree.
+    const present = this.liveEnd(root).length;
+    if (present < this.liveSans.length) this.liveSans = this.liveSans.slice(0, present);
+    this.applied = this.liveSans.length;
+    this.persistLine();
     if (this.orientation) {
       const h = this.store.getState().headers;
       if (h.orientation !== this.orientation) {
         this.store.getState().setHeaders({ ...h, orientation: this.orientation });
       }
     }
+    this.update({ plies: this.applied, liveSans: [...this.liveSans] });
     this.unsubscribe = this.store.subscribe((state) => {
       if (this.programmatic || this.paused) return;
-      if (!samePos(state.position, mainLineEnd(state.root))) {
+      const end = this.liveEnd(state.root);
+      // Browsing an earlier position of the live game pauses following.
+      // Exploring a side variation (a move the spectator played) does not pause:
+      // the next live move brings the board back to the latest live position.
+      if (!samePath(state.position, end) && isPrefixPath(state.position, end)) {
         this.paused = true;
         this.update({ paused: true });
       }
@@ -222,7 +307,7 @@ export class WatchSession {
     this.update({ paused });
     if (!paused) {
       this.programmatic = true;
-      this.store.getState().goToEnd();
+      this.store.setState({ position: this.liveEnd() });
       this.programmatic = false;
     }
   }
@@ -365,24 +450,85 @@ export class WatchSession {
     if (!move) return;
     const before = store.getState();
     const prevPos = [...before.position];
-    const wasAtEnd = samePos(prevPos, mainLineEnd(before.root));
-    const endNode = before.getNode(mainLineEnd(before.root));
-    const moverIsWhite = endNode ? endNode.fen.split(" ")[1] === "w" : true;
+    const endPath = this.liveEnd(before.root);
+    if (endPath.length !== this.liveSans.length) return;
+    const wasAtLiveEnd = samePath(prevPos, endPath);
+    const onBranch = !isPrefixPath(prevPos, endPath);
+    const endNode = getNodeAtPath(before.root, endPath);
+    if (!endNode) return;
+    const [pos] = positionFromFen(endNode.fen);
+    if (!pos) return;
+    const moverIsWhite = pos.turn === "white";
+    const san = makeSan(pos, move);
+    if (san === "--") return;
+    pos.play(move);
     const clockSec = moverIsWhite ? msg.wc : msg.bc;
+    const clockMs = clockSec !== undefined ? Math.round(clockSec * 1000) : undefined;
+
     this.programmatic = true;
-    store.getState().appendMove({
-      payload: move,
-      clock: clockSec !== undefined ? Math.round(clockSec * 1000) : undefined,
+    // Child index mapping at the old live end: old index -> new index (-1 = removed).
+    let mapIndex: (i: number) => number = (i) => i;
+    const next = produce(before, (draft) => {
+      const parent = getNodeAtPath(draft.root, endPath);
+      if (!parent) return;
+      const oldSans = parent.children.map((c) => c.san);
+      const i = parent.children.findIndex((c) => c.san === san);
+      let target: TreeNode;
+      if (i === -1) {
+        // New live move: it becomes the main continuation; moves the spectator
+        // played from this position stay as side variations after it.
+        target = createNode({
+          fen: makeFen(pos.toSetup()),
+          move,
+          san,
+          halfMoves: parent.halfMoves + 1,
+          clock: clockMs,
+        });
+        parent.children.unshift(target);
+      } else {
+        // The spectator already played this move as a branch: it is the actual
+        // move, so promote it (with its own sub-branches) to the main line.
+        target = parent.children[i];
+        if (clockMs !== undefined) target.clock = clockMs / 1000;
+        if (i !== 0) {
+          parent.children.splice(i, 1);
+          parent.children.unshift(target);
+        }
+      }
+      const newSans = parent.children.map((c) => c.san);
+      mapIndex = (old: number) => {
+        const s0 = oldSans[old];
+        if (s0 === undefined || s0 === null) return -1;
+        return newSans.indexOf(s0);
+      };
     });
-    this.applied++;
-    if (this.paused || !wasAtEnd) {
-      // Keep the user's view where it was while paused / browsing.
-      store.setState({ position: prevPos });
+    playSound(san.includes("x"), san.includes("+"));
+    this.liveSans.push(san);
+    this.applied = this.liveSans.length;
+    store.setState({ root: next.root, headers: next.headers, dirty: true });
+    this.persistLine();
+
+    const follow = !this.paused && (wasAtLiveEnd || onBranch);
+    if (follow) {
+      // Show the updated live position (also when the spectator was exploring a branch).
+      store.setState({ position: this.liveEnd() });
     } else {
-      store.getState().goToEnd();
+      // Keep the user's view where it was while paused / browsing, fixing child
+      // indices if children of the live-end node were reordered.
+      let keep = [...prevPos];
+      if (isPrefixPath(endPath, prevPos) && prevPos.length > endPath.length) {
+        const k = endPath.length;
+        const nIdx = mapIndex(prevPos[k]);
+        if (nIdx < 0) {
+          keep = prevPos.slice(0, k);
+        } else {
+          keep[k] = nIdx;
+        }
+      }
+      store.setState({ position: keep });
     }
     this.programmatic = false;
-    this.update({ plies: this.applied });
+    this.update({ plies: this.applied, liveSans: [...this.liveSans] });
   }
 
   private onFinished(msg: Record<string, unknown>) {
@@ -412,9 +558,11 @@ export class WatchSession {
       status: "finished",
       result: `对局结束：${label}${statusText[status] ? "（" + statusText[status] + "）" : ""}`,
     });
+    this.finished = true;
+    this.persistLine();
     if (!this.paused) {
       this.programmatic = true;
-      store.getState().goToEnd();
+      store.setState({ position: this.liveEnd() });
       this.programmatic = false;
     }
     void this.saveToLocalDb(outcome);
