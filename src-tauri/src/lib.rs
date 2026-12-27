@@ -198,7 +198,14 @@ pub fn run() {
             get_sound_server_port,
             lichess_watch::lichess_watch_stream,
             lichess_watch::lichess_watch_stop,
-            lichess_watch::local_db_has_site
+            lichess_watch::local_db_has_site,
+            lichess_watch::lichess_lookup_user,
+            lichess_watch::lichess_users_status,
+            lichess_watch::lichess_broadcasts_top,
+            lichess_watch::lichess_broadcast_round,
+            lichess_watch::lichess_broadcast_stream,
+            lichess_watch::lichess_arenas_current,
+            lichess_watch::lichess_arena_detail
         ))
         .events(tauri_specta::collect_events!(
             BestMovesPayload,

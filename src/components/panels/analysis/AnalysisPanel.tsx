@@ -110,16 +110,32 @@ function AnalysisPanel() {
   const [pos] = positionFromFen(currentNodeFen);
   const navigate = useNavigate();
 
-  // Feature 7: Long-press (~350ms) anywhere on an engine card to drag & reorder (touch + mouse).
+  // Feature 7: Long-press (~350ms) on an engine card, then drag to reorder.
+  // Android WebView scrolls the parent ScrollArea and cancels pointer events, so once
+  // the long-press activates we lock touch-action and preventDefault on a non-passive
+  // window touchmove listener. Movement before activation still scrolls normally.
   const [longPressDrag, setLongPressDrag] = useState<{
     sourceIndex: number;
     targetIndex: number;
-    pointerId: number;
+    deltaY: number;
   } | null>(null);
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const longPressStartRef = useRef<{ x: number; y: number; index: number; pointerId: number; el: HTMLElement | null } | null>(null);
+  const pressRef = useRef<{
+    x: number;
+    y: number;
+    index: number;
+    el: HTMLElement;
+    active: boolean;
+  } | null>(null);
+  const dragRef = useRef<{ sourceIndex: number; targetIndex: number; startY: number } | null>(null);
   const suppressNextClickRef = useRef(false);
   const cardRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const lockedScrollRef = useRef<{ el: HTMLElement; touchAction: string; overflow: string }[]>([]);
+  const detachGestureRef = useRef<(() => void) | null>(null);
+  const loadedEnginesRef = useRef(loadedEngines);
+  loadedEnginesRef.current = loadedEngines;
+  const enginesRef = useRef(optimisticEngines);
+  enginesRef.current = optimisticEngines;
 
   const cancelLongPressTimer = () => {
     if (longPressTimerRef.current) {
@@ -128,14 +144,54 @@ function AnalysisPanel() {
     }
   };
 
-  useEffect(() => () => cancelLongPressTimer(), []);
+  const unlockScroll = () => {
+    for (const item of lockedScrollRef.current) {
+      item.el.style.touchAction = item.touchAction;
+      item.el.style.overflow = item.overflow;
+    }
+    lockedScrollRef.current = [];
+  };
+
+  const lockScrollFrom = (from: HTMLElement) => {
+    unlockScroll();
+    let node: HTMLElement | null = from;
+    while (node) {
+      const viewport = node.classList.contains("mantine-ScrollArea-viewport");
+      if (viewport || node === from) {
+        lockedScrollRef.current.push({
+          el: node,
+          touchAction: node.style.touchAction,
+          overflow: node.style.overflow,
+        });
+        node.style.touchAction = "none";
+        if (viewport) node.style.overflow = "hidden";
+      }
+      node = node.parentElement;
+    }
+  };
+
+  const detachGesture = () => {
+    detachGestureRef.current?.();
+    detachGestureRef.current = null;
+  };
+
+  useEffect(
+    () => () => {
+      cancelLongPressTimer();
+      detachGesture();
+      unlockScroll();
+    },
+    [],
+  );
 
   const computeTargetIndex = (clientY: number, fallback: number): number => {
-    const items = loadedEngines.map((e, idx) => {
-      const el = cardRefs.current.get(e.id);
-      const rect = el?.getBoundingClientRect();
-      return { idx, mid: rect ? rect.top + rect.height / 2 : 0, hasRect: Boolean(rect) };
-    }).filter((x) => x.hasRect);
+    const items = loadedEnginesRef.current
+      .map((e, idx) => {
+        const el = cardRefs.current.get(e.id);
+        const rect = el?.getBoundingClientRect();
+        return { idx, mid: rect ? rect.top + rect.height / 2 : 0, hasRect: Boolean(rect) };
+      })
+      .filter((x) => x.hasRect);
     if (items.length === 0) return fallback;
     for (let i = 0; i < items.length; i++) {
       if (clientY < items[i].mid) return items[i].idx;
@@ -146,10 +202,142 @@ function AnalysisPanel() {
   const commitReorder = (sourceIndex: number, targetIndex: number) => {
     if (sourceIndex === targetIndex) return;
     startTransition(async () => {
-      const reordered = reorderEngines(optimisticEngines, sourceIndex, targetIndex);
+      const reordered = reorderEngines(enginesRef.current, sourceIndex, targetIndex);
       setOptimisticEngines(reordered);
       await setEngines(reordered);
     });
+  };
+
+  const finishDrag = (commit: boolean) => {
+    cancelLongPressTimer();
+    const drag = dragRef.current;
+    dragRef.current = null;
+    pressRef.current = null;
+    detachGesture();
+    unlockScroll();
+    setLongPressDrag(null);
+    if (commit && drag) {
+      commitReorder(drag.sourceIndex, drag.targetIndex);
+      window.setTimeout(() => {
+        suppressNextClickRef.current = false;
+      }, 120);
+    } else {
+      suppressNextClickRef.current = false;
+    }
+  };
+
+  const updateDragY = (clientY: number) => {
+    const drag = dragRef.current;
+    if (!drag) return;
+    const nextTarget = computeTargetIndex(clientY, drag.targetIndex);
+    drag.targetIndex = nextTarget;
+    setLongPressDrag({
+      sourceIndex: drag.sourceIndex,
+      targetIndex: nextTarget,
+      deltaY: clientY - drag.startY,
+    });
+  };
+
+  const activateDrag = () => {
+    const press = pressRef.current;
+    if (!press || press.active) return;
+    press.active = true;
+    suppressNextClickRef.current = true;
+    dragRef.current = {
+      sourceIndex: press.index,
+      targetIndex: press.index,
+      startY: press.y,
+    };
+    lockScrollFrom(press.el);
+    try {
+      navigator.vibrate?.(15);
+    } catch {
+      // ignore
+    }
+    setLongPressDrag({
+      sourceIndex: press.index,
+      targetIndex: press.index,
+      deltaY: 0,
+    });
+  };
+
+  const attachGestureListeners = () => {
+    detachGesture();
+    const onTouchMove = (e: TouchEvent) => {
+      const press = pressRef.current;
+      const touch = e.touches[0];
+      if (!press || !touch) return;
+      if (dragRef.current) {
+        if (e.cancelable) e.preventDefault();
+        updateDragY(touch.clientY);
+        return;
+      }
+      const dx = Math.abs(touch.clientX - press.x);
+      const dy = Math.abs(touch.clientY - press.y);
+      if (dx > 10 || dy > 10) {
+        cancelLongPressTimer();
+        pressRef.current = null;
+        detachGesture();
+      }
+    };
+    const onPointerMove = (e: PointerEvent) => {
+      const press = pressRef.current;
+      if (!press) return;
+      if (dragRef.current) {
+        if (e.cancelable) e.preventDefault();
+        updateDragY(e.clientY);
+        return;
+      }
+      const dx = Math.abs(e.clientX - press.x);
+      const dy = Math.abs(e.clientY - press.y);
+      if (dx > 10 || dy > 10) {
+        cancelLongPressTimer();
+        pressRef.current = null;
+        detachGesture();
+      }
+    };
+    const onEnd = () => {
+      if (dragRef.current) {
+        finishDrag(true);
+        return;
+      }
+      cancelLongPressTimer();
+      pressRef.current = null;
+      detachGesture();
+    };
+    const onPointerCancel = () => {
+      // Android WebView fires pointercancel when it starts scrolling. If the long-press
+      // already activated, keep the drag alive through touch events until touchend.
+      if (dragRef.current) return;
+      cancelLongPressTimer();
+      pressRef.current = null;
+      detachGesture();
+    };
+    const onTouchCancel = () => {
+      if (dragRef.current) {
+        finishDrag(true);
+        return;
+      }
+      cancelLongPressTimer();
+      pressRef.current = null;
+      detachGesture();
+    };
+    window.addEventListener("touchmove", onTouchMove, { passive: false });
+    window.addEventListener("pointermove", onPointerMove, { passive: false });
+    window.addEventListener("touchend", onEnd);
+    window.addEventListener("pointerup", onEnd);
+    window.addEventListener("mouseup", onEnd);
+    window.addEventListener("pointercancel", onPointerCancel);
+    window.addEventListener("touchcancel", onTouchCancel);
+    detachGestureRef.current = () => {
+      window.removeEventListener("touchmove", onTouchMove);
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("touchend", onEnd);
+      window.removeEventListener("pointerup", onEnd);
+      window.removeEventListener("mouseup", onEnd);
+      window.removeEventListener("pointercancel", onPointerCancel);
+      window.removeEventListener("touchcancel", onTouchCancel);
+    };
   };
 
   return (
@@ -305,8 +493,10 @@ function AnalysisPanel() {
                                     data-dragging={isDraggingThis ? "true" : undefined}
                                     style={{
                                       ...provided.draggableProps.style,
-                                      touchAction: isDraggingThis ? "none" : undefined,
-                                      userSelect: isDraggingThis ? "none" : undefined,
+                                      touchAction: isDraggingThis ? "none" : "manipulation",
+                                      userSelect: "none",
+                                      WebkitUserSelect: "none",
+                                      WebkitTouchCallout: "none",
                                       outline: isDraggingThis
                                         ? "2px solid var(--mantine-color-blue-5)"
                                         : isDropTarget
@@ -315,86 +505,39 @@ function AnalysisPanel() {
                                       borderRadius: 6,
                                       opacity: isDraggingThis ? 0.92 : 1,
                                       transform: isDraggingThis
-                                        ? "scale(1.01)"
+                                        ? `translateY(${longPressDrag?.deltaY ?? 0}px) scale(1.01)`
                                         : provided.draggableProps.style?.transform,
+                                      boxShadow: isDraggingThis ? "0 6px 16px rgba(0,0,0,0.35)" : undefined,
+                                      zIndex: isDraggingThis ? 5 : undefined,
                                       transition: "outline 120ms ease, transform 120ms ease",
                                       position: "relative",
                                     }}
+                                    onContextMenu={(e) => {
+                                      if (dragRef.current || pressRef.current || longPressTimerRef.current) {
+                                        e.preventDefault();
+                                      }
+                                    }}
                                     onPointerDown={(e) => {
                                       if (loadedEngines.length < 2) return;
+                                      if (e.pointerType === "mouse" && e.button !== 0) return;
                                       const target = e.target as HTMLElement | null;
-                                      if (target?.closest("input, select, textarea, .mantine-Slider-root")) {
+                                      if (target?.closest("input, select, textarea, .mantine-Slider-root, .mantine-Switch-root")) {
                                         return;
                                       }
                                       cancelLongPressTimer();
                                       const el = e.currentTarget;
-                                      longPressStartRef.current = {
+                                      pressRef.current = {
                                         x: e.clientX,
                                         y: e.clientY,
                                         index: i,
-                                        pointerId: e.pointerId,
                                         el,
+                                        active: false,
                                       };
+                                      attachGestureListeners();
                                       longPressTimerRef.current = setTimeout(() => {
                                         longPressTimerRef.current = null;
-                                        if (!longPressStartRef.current) return;
-                                        suppressNextClickRef.current = true;
-                                        try {
-                                          el.setPointerCapture(e.pointerId);
-                                        } catch {
-                                          // ignore if capture not supported
-                                        }
-                                        setLongPressDrag({
-                                          sourceIndex: i,
-                                          targetIndex: i,
-                                          pointerId: e.pointerId,
-                                        });
+                                        activateDrag();
                                       }, 350);
-                                    }}
-                                    onPointerMove={(e) => {
-                                      if (longPressDrag && longPressDrag.pointerId === e.pointerId) {
-                                        const nextTarget = computeTargetIndex(e.clientY, longPressDrag.targetIndex);
-                                        if (nextTarget !== longPressDrag.targetIndex) {
-                                          setLongPressDrag((prev) =>
-                                            prev ? { ...prev, targetIndex: nextTarget } : null,
-                                          );
-                                        }
-                                        return;
-                                      }
-                                      const start = longPressStartRef.current;
-                                      if (start && start.pointerId === e.pointerId) {
-                                        const dx = Math.abs(e.clientX - start.x);
-                                        const dy = Math.abs(e.clientY - start.y);
-                                        if (dx > 8 || dy > 8) {
-                                          cancelLongPressTimer();
-                                          longPressStartRef.current = null;
-                                        }
-                                      }
-                                    }}
-                                    onPointerUp={(e) => {
-                                      cancelLongPressTimer();
-                                      longPressStartRef.current = null;
-                                      if (longPressDrag && longPressDrag.pointerId === e.pointerId) {
-                                        const { sourceIndex, targetIndex } = longPressDrag;
-                                        setLongPressDrag(null);
-                                        try {
-                                          e.currentTarget.releasePointerCapture(e.pointerId);
-                                        } catch {
-                                          // ignore
-                                        }
-                                        commitReorder(sourceIndex, targetIndex);
-                                        setTimeout(() => {
-                                          suppressNextClickRef.current = false;
-                                        }, 80);
-                                      }
-                                    }}
-                                    onPointerCancel={() => {
-                                      cancelLongPressTimer();
-                                      longPressStartRef.current = null;
-                                      if (longPressDrag) {
-                                        setLongPressDrag(null);
-                                        suppressNextClickRef.current = false;
-                                      }
                                     }}
                                     onClickCapture={(e) => {
                                       if (suppressNextClickRef.current) {
