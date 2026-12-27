@@ -26,6 +26,7 @@ import {
 } from "@/utils/lichess/watchAnnotate";
 import type { TreeNode } from "@/utils/treeReducer";
 import { TreeStateContext } from "../common/TreeStateContext";
+import { type QuickReportRequest, WatchQuickReportModal } from "./WatchQuickReportModal";
 
 function mainLineLen(root: TreeNode, tabId: string): number {
   const live = getWatchLiveSans(tabId);
@@ -90,6 +91,7 @@ export function LichessWatchController({ tabId }: { tabId: string }) {
   const store = useContext(TreeStateContext)!;
   const jotai = useJotaiStore();
   const [annotator, setAnnotator] = useState<WatchAnnotator | null>(null);
+  const [quickReportReq, setQuickReportReq] = useState<QuickReportRequest | null>(null);
 
   const [regTick, setRegTick] = useState(0);
   useEffect(() => {
@@ -137,6 +139,15 @@ export function LichessWatchController({ tabId }: { tabId: string }) {
       tabId,
       gameId: info.gameId,
       orientation: info.orientation,
+      kind: info.kind,
+      broadcastRoundId: info.broadcastRoundId,
+      broadcastGameId: info.broadcastGameId,
+      whiteName: info.whiteName,
+      blackName: info.blackName,
+      eventName: info.eventName,
+      onInitialMoves: (initialFen, uciMoves) => {
+        setQuickReportReq({ initialFen, uciMoves });
+      },
       store,
       update,
       setTabName: (name) => {
@@ -157,5 +168,15 @@ export function LichessWatchController({ tabId }: { tabId: string }) {
     };
   }, [tabId, store, jotai, regTick]);
 
-  return annotator ? <WatchEngineTracker tabId={tabId} annotator={annotator} /> : null;
+  return (
+    <>
+      {annotator && <WatchEngineTracker tabId={tabId} annotator={annotator} />}
+      <WatchQuickReportModal
+        tabId={tabId}
+        store={store}
+        request={quickReportReq}
+        onDone={() => setQuickReportReq(null)}
+      />
+    </>
+  );
 }

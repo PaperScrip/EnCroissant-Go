@@ -1,6 +1,11 @@
 package org.encroissant.app
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.os.Build
+import android.webkit.JavascriptInterface
+import android.webkit.WebView
+import androidx.core.content.ContextCompat
 import android.os.Bundle
 import android.util.Log
 import android.view.WindowManager
@@ -28,6 +33,37 @@ class MainActivity : TauriActivity() {
       window.attributes = lp
     }
     hideSystemBars()
+  }
+
+  override fun onWebViewCreate(webView: WebView) {
+    super.onWebViewCreate(webView)
+    webView.addJavascriptInterface(KeepAliveJsBridge(this), "AndroidKeepAlive")
+  }
+
+  internal fun ensureNotificationPermission() {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      val granted = ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+      if (!granted) {
+        runOnUiThread {
+          try {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS)) {}
+          } catch (_: Exception) {}
+        }
+      }
+    }
+  }
+
+  private class KeepAliveJsBridge(private val activity: MainActivity) {
+    @JavascriptInterface
+    fun start(tag: String, title: String) {
+      activity.ensureNotificationPermission()
+      KeepAliveService.startFromNative(activity.applicationContext, tag, title)
+    }
+
+    @JavascriptInterface
+    fun stop(tag: String) {
+      KeepAliveService.stopFromNative(activity.applicationContext, tag)
+    }
   }
 
   override fun onWindowFocusChanged(hasFocus: Boolean) {

@@ -813,6 +813,7 @@ pub async fn analyze_game(
     state: tauri::State<'_, AppState>,
     app: tauri::AppHandle,
 ) -> Result<Vec<MoveAnalysis>, Error> {
+    let _keep_alive = crate::android_keepalive::acquire(format!("review:{}", id), "EnCroissant-Go 正在后台分析对局");
     let cancel_flag = Arc::new(AtomicBool::new(false));
     state
         .analysis_cancel_flags

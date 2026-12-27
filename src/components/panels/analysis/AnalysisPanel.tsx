@@ -2,6 +2,7 @@ import { DragDropContext, Draggable, Droppable } from "@hello-pangea/dnd";
 import {
   Accordion,
   ActionIcon,
+  Badge,
   Button,
   Card,
   Group,
@@ -22,7 +23,7 @@ import {
 } from "@tabler/icons-react";
 import { useNavigate } from "@tanstack/react-router";
 import { useAtom, useAtomValue } from "jotai";
-import { memo, startTransition, useContext, useDeferredValue, useEffect, useMemo, useOptimistic, useState } from "react";
+import { memo, startTransition, useContext, useDeferredValue, useEffect, useMemo, useOptimistic, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
@@ -108,6 +109,48 @@ function AnalysisPanel() {
 
   const [pos] = positionFromFen(currentNodeFen);
   const navigate = useNavigate();
+
+  // Feature 7: Long-press (~350ms) anywhere on an engine card to drag & reorder (touch + mouse).
+  const [longPressDrag, setLongPressDrag] = useState<{
+    sourceIndex: number;
+    targetIndex: number;
+    pointerId: number;
+  } | null>(null);
+  const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const longPressStartRef = useRef<{ x: number; y: number; index: number; pointerId: number; el: HTMLElement | null } | null>(null);
+  const suppressNextClickRef = useRef(false);
+  const cardRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+
+  const cancelLongPressTimer = () => {
+    if (longPressTimerRef.current) {
+      clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => () => cancelLongPressTimer(), []);
+
+  const computeTargetIndex = (clientY: number, fallback: number): number => {
+    const items = loadedEngines.map((e, idx) => {
+      const el = cardRefs.current.get(e.id);
+      const rect = el?.getBoundingClientRect();
+      return { idx, mid: rect ? rect.top + rect.height / 2 : 0, hasRect: Boolean(rect) };
+    }).filter((x) => x.hasRect);
+    if (items.length === 0) return fallback;
+    for (let i = 0; i < items.length; i++) {
+      if (clientY < items[i].mid) return items[i].idx;
+    }
+    return items[items.length - 1].idx;
+  };
+
+  const commitReorder = (sourceIndex: number, targetIndex: number) => {
+    if (sourceIndex === targetIndex) return;
+    startTransition(async () => {
+      const reordered = reorderEngines(optimisticEngines, sourceIndex, targetIndex);
+      setOptimisticEngines(reordered);
+      await setEngines(reordered);
+    });
+  };
 
   return (
     <Stack h="100%" pl="sm">
@@ -241,25 +284,158 @@ function AnalysisPanel() {
                     {(provided) => (
                       <div ref={provided.innerRef} {...provided.droppableProps}>
                         <Stack w="100%" gap="xs">
-                          {loadedEngines.map((engine, i) => (
-                            <Draggable key={engine.id} draggableId={engine.id} index={i}>
-                              {(provided) => (
-                                <div ref={provided.innerRef} {...provided.draggableProps}>
-                                  <Accordion.Item value={engine.id}>
-                                    <BestMoves
-                                      id={i}
-                                      engine={engine}
-                                      fen={rootFen}
-                                      moves={moves}
-                                      halfMoves={currentNodeHalfMoves}
-                                      dragHandleProps={provided.dragHandleProps}
-                                      orientation={headers.orientation || "white"}
-                                    />
-                                  </Accordion.Item>
-                                </div>
-                              )}
-                            </Draggable>
-                          ))}
+                          {loadedEngines.map((engine, i) => {
+                            const isDraggingThis = longPressDrag?.sourceIndex === i;
+                            const isDropTarget =
+                              longPressDrag !== null &&
+                              longPressDrag.sourceIndex !== i &&
+                              longPressDrag.targetIndex === i;
+                            return (
+                              <Draggable key={engine.id} draggableId={engine.id} index={i}>
+                                {(provided) => (
+                                  <div
+                                    ref={(node) => {
+                                      provided.innerRef(node);
+                                      if (node) cardRefs.current.set(engine.id, node);
+                                      else cardRefs.current.delete(engine.id);
+                                    }}
+                                    {...provided.draggableProps}
+                                    data-engine-card-id={engine.id}
+                                    data-engine-index={i}
+                                    data-dragging={isDraggingThis ? "true" : undefined}
+                                    style={{
+                                      ...provided.draggableProps.style,
+                                      touchAction: isDraggingThis ? "none" : undefined,
+                                      userSelect: isDraggingThis ? "none" : undefined,
+                                      outline: isDraggingThis
+                                        ? "2px solid var(--mantine-color-blue-5)"
+                                        : isDropTarget
+                                          ? "2px dashed var(--mantine-color-teal-5)"
+                                          : undefined,
+                                      borderRadius: 6,
+                                      opacity: isDraggingThis ? 0.92 : 1,
+                                      transform: isDraggingThis
+                                        ? "scale(1.01)"
+                                        : provided.draggableProps.style?.transform,
+                                      transition: "outline 120ms ease, transform 120ms ease",
+                                      position: "relative",
+                                    }}
+                                    onPointerDown={(e) => {
+                                      if (loadedEngines.length < 2) return;
+                                      const target = e.target as HTMLElement | null;
+                                      if (target?.closest("input, select, textarea, .mantine-Slider-root")) {
+                                        return;
+                                      }
+                                      cancelLongPressTimer();
+                                      const el = e.currentTarget;
+                                      longPressStartRef.current = {
+                                        x: e.clientX,
+                                        y: e.clientY,
+                                        index: i,
+                                        pointerId: e.pointerId,
+                                        el,
+                                      };
+                                      longPressTimerRef.current = setTimeout(() => {
+                                        longPressTimerRef.current = null;
+                                        if (!longPressStartRef.current) return;
+                                        suppressNextClickRef.current = true;
+                                        try {
+                                          el.setPointerCapture(e.pointerId);
+                                        } catch {
+                                          // ignore if capture not supported
+                                        }
+                                        setLongPressDrag({
+                                          sourceIndex: i,
+                                          targetIndex: i,
+                                          pointerId: e.pointerId,
+                                        });
+                                      }, 350);
+                                    }}
+                                    onPointerMove={(e) => {
+                                      if (longPressDrag && longPressDrag.pointerId === e.pointerId) {
+                                        const nextTarget = computeTargetIndex(e.clientY, longPressDrag.targetIndex);
+                                        if (nextTarget !== longPressDrag.targetIndex) {
+                                          setLongPressDrag((prev) =>
+                                            prev ? { ...prev, targetIndex: nextTarget } : null,
+                                          );
+                                        }
+                                        return;
+                                      }
+                                      const start = longPressStartRef.current;
+                                      if (start && start.pointerId === e.pointerId) {
+                                        const dx = Math.abs(e.clientX - start.x);
+                                        const dy = Math.abs(e.clientY - start.y);
+                                        if (dx > 8 || dy > 8) {
+                                          cancelLongPressTimer();
+                                          longPressStartRef.current = null;
+                                        }
+                                      }
+                                    }}
+                                    onPointerUp={(e) => {
+                                      cancelLongPressTimer();
+                                      longPressStartRef.current = null;
+                                      if (longPressDrag && longPressDrag.pointerId === e.pointerId) {
+                                        const { sourceIndex, targetIndex } = longPressDrag;
+                                        setLongPressDrag(null);
+                                        try {
+                                          e.currentTarget.releasePointerCapture(e.pointerId);
+                                        } catch {
+                                          // ignore
+                                        }
+                                        commitReorder(sourceIndex, targetIndex);
+                                        setTimeout(() => {
+                                          suppressNextClickRef.current = false;
+                                        }, 80);
+                                      }
+                                    }}
+                                    onPointerCancel={() => {
+                                      cancelLongPressTimer();
+                                      longPressStartRef.current = null;
+                                      if (longPressDrag) {
+                                        setLongPressDrag(null);
+                                        suppressNextClickRef.current = false;
+                                      }
+                                    }}
+                                    onClickCapture={(e) => {
+                                      if (suppressNextClickRef.current) {
+                                        e.stopPropagation();
+                                        e.preventDefault();
+                                        suppressNextClickRef.current = false;
+                                      }
+                                    }}
+                                  >
+                                    {isDraggingThis && (
+                                      <Badge
+                                        size="xs"
+                                        color="blue"
+                                        variant="filled"
+                                        style={{
+                                          position: "absolute",
+                                          top: 4,
+                                          right: 8,
+                                          zIndex: 10,
+                                          pointerEvents: "none",
+                                        }}
+                                      >
+                                        拖动调整顺序
+                                      </Badge>
+                                    )}
+                                    <Accordion.Item value={engine.id}>
+                                      <BestMoves
+                                        id={i}
+                                        engine={engine}
+                                        fen={rootFen}
+                                        moves={moves}
+                                        halfMoves={currentNodeHalfMoves}
+                                        dragHandleProps={provided.dragHandleProps}
+                                        orientation={headers.orientation || "white"}
+                                      />
+                                    </Accordion.Item>
+                                  </div>
+                                )}
+                              </Draggable>
+                            );
+                          })}
                         </Stack>
 
                         {provided.placeholder}

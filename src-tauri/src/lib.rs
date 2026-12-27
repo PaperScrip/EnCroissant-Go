@@ -13,6 +13,7 @@ mod pgn;
 mod progress;
 mod puzzle;
 mod sound;
+mod android_keepalive;
 mod lichess_watch;
 
 /// Android: the app's persistent data directory (same as the frontend appDataDir()).
@@ -46,8 +47,9 @@ use crate::db::{
     get_player, get_players_game_info, get_tournaments, search_position,
 };
 use crate::game::{
-    abort_game, get_game_engine_logs, get_game_state, make_game_move, resign_game, start_game,
-    take_back_game_move, ClockUpdateEvent, GameMoveEvent, GameOverEvent,
+    abort_game, get_duququ_match_state, get_game_engine_logs, get_game_state, make_game_move,
+    resign_game, start_duququ_match, start_game, stop_duququ_match, take_back_game_move,
+    ClockUpdateEvent, GameMoveEvent, GameOverEvent,
 };
 
 use crate::fs::{get_bundled_engines_dir, set_file_as_executable};
@@ -188,6 +190,9 @@ pub fn run() {
             resign_game,
             abort_game,
             get_game_engine_logs,
+            start_duququ_match,
+            get_duququ_match_state,
+            stop_duququ_match,
             get_progress,
             clear_progress,
             get_sound_server_port,

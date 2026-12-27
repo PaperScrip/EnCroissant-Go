@@ -27,6 +27,8 @@ import {
   IconX,
   IconZoomCheck,
 } from "@tabler/icons-react";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { resolve } from "@tauri-apps/api/path";
 import { open } from "@tauri-apps/plugin-dialog";
 import type { Piece } from "chessops";
@@ -106,8 +108,26 @@ function mapBackendMoves(moves: { uci: string; clock: bigint | null }[]): Backen
   }));
 }
 
+interface BackendDuququMatchState {
+  matchId: string;
+  tabId: string;
+  status: "running" | "finished" | "stopped";
+  totalRounds: number;
+  currentRound: number;
+  nameA: string;
+  nameB: string;
+  aIsWhite: boolean;
+  winsA: number;
+  draws: number;
+  lossesA: number;
+  currentGameId: string;
+  savedRounds: number;
+  lastError: string | null;
+}
+
 interface DuququMatchState {
   matchId: string;
+  backendDriven?: boolean;
   status: "running" | "finished" | "stopped";
   totalRounds: number;
   currentRound: number;
@@ -620,6 +640,7 @@ function BoardGame() {
 
       const initialMatch: DuququMatchState = {
         matchId,
+        backendDriven: true,
         status: "running",
         totalRounds,
         currentRound: 1,
@@ -636,6 +657,7 @@ function BoardGame() {
       };
       duququStoppedRef.current = false;
       setDuququMatch(initialMatch);
+      duququMatchRef.current = initialMatch;
       setDuququSummaryOpen(false);
 
       const whiteSettings = aIsWhiteRound1 ? player1Settings : player2Settings;
@@ -643,21 +665,87 @@ function BoardGame() {
       const whiteName = aIsWhiteRound1 ? nameA : nameB;
       const blackName = aIsWhiteRound1 ? nameB : nameA;
 
+      setPlayers({ white: whiteSettings, black: blackSettings });
+      const r1Id = `${activeTab}-match-${matchId}-r1`;
+      setGameId(r1Id);
+      setGameState("playing");
+      setFen(startFen);
+
+      const now = new Date();
+      const dateStr = now.toISOString().slice(0, 10).replace(/-/g, ".");
+      const timeStr = now.toISOString().slice(11, 19);
+      const currentHeaders = store.getState().headers;
+      setHeaders({
+        ...currentHeaders,
+        white: whiteName,
+        black: blackName,
+        event: "EnCroissant-Go 斗蛐蛐",
+        site: "EnCroissant-Go",
+        date: dateStr,
+        time: timeStr,
+        round: `1/${totalRounds}`,
+        result: "*",
+        orientation: "white",
+        fen: startFen,
+      });
+      setTabs((prev) =>
+        prev.map((tab) =>
+          tab.value === activeTab ? { ...tab, name: `${whiteName} vs. ${blackName}` } : tab,
+        ),
+      );
+
       try {
-        await launchSingleGame({
-          newGameId: `${activeTab}-match-${matchId}-r1`,
-          whiteSettings,
-          blackSettings,
-          whiteName,
-          blackName,
-          initialFen: startFen,
-          initialMoves: startMoves,
-          eventOverride: "EnCroissant-Go 斗蛐蛐",
-          roundOverride: `1/${totalRounds}`,
+        (window as unknown as { AndroidKeepAlive?: { start?: (tag: string, title: string) => void } })
+          .AndroidKeepAlive?.start?.(`match:${matchId}`, `斗蛐蛐后台运行中 (1/${totalRounds})`);
+      } catch {
+        // non-Android
+      }
+
+      try {
+        let dbPath: string | null = null;
+        try {
+          const dbDir = await getDatabasesDir();
+          dbPath = await resolve(dbDir, LOCAL_GAMES_DB_FILENAME);
+        } catch {
+          dbPath = null;
+        }
+        await invoke<BackendDuququMatchState>("start_duququ_match", {
+          config: {
+            matchId,
+            tabId: activeTab ?? "tab",
+            totalRounds,
+            contenderA: toPlayerConfig(player1Settings, nameA),
+            contenderB: toPlayerConfig(player2Settings, nameB),
+            nameA,
+            nameB,
+            eloA: player1Settings.engine?.elo ?? null,
+            eloB: player2Settings.engine?.elo ?? null,
+            timeControlA: player1Settings.timeControl
+              ? {
+                  initialTime: player1Settings.timeControl.seconds,
+                  increment: player1Settings.timeControl.increment ?? 0,
+                }
+              : null,
+            timeControlB: player2Settings.timeControl
+              ? {
+                  initialTime: player2Settings.timeControl.seconds,
+                  increment: player2Settings.timeControl.increment ?? 0,
+                }
+              : null,
+            aIsWhiteRound1,
+            initialFen: startFen === INITIAL_FEN ? null : startFen,
+            initialMoves: startMoves,
+            openingBook:
+              openingBookEnabled && openingBookPath
+                ? { path: openingBookPath, maxPly: Math.max(1, openingBookMaxPly) }
+                : null,
+            dbPath,
+          },
         });
       } catch (err) {
-        console.error("Failed to start 斗蛐蛐 round 1:", err);
+        console.error("Failed to start backend 斗蛐蛐 match:", err);
         setDuququMatch(null);
+        setGameState("settingUp");
       }
       return;
     }
@@ -683,9 +771,12 @@ function BoardGame() {
       syncTreeWithMovesRef.current(moves);
       const outcome = gameResultToOutcome(result);
       setResult(outcome);
-      void saveCompletedGameToLocalDb(finishedGameId, outcome);
-
       const activeMatch = duququMatchRef.current;
+      if (activeMatch?.backendDriven) {
+        // Backend drives round transitions and saves each completed game to DuckDB directly.
+        return;
+      }
+      void saveCompletedGameToLocalDb(finishedGameId, outcome);
       if (activeMatch && activeMatch.status === "running" && !duququStoppedRef.current) {
         const expectedPrefix = `${activeTab}-match-${activeMatch.matchId}-r${activeMatch.currentRound}`;
         if (finishedGameId === expectedPrefix) {
@@ -906,6 +997,104 @@ function BoardGame() {
     }
   }, [gameId, gameState, setGameState]);
 
+  // Listen to backend-driven 斗蛐蛐 match updates and sync immediately when screen wakes.
+  useEffect(() => {
+    const matchState = duququMatch;
+    if (!matchState?.backendDriven) return;
+
+    const applyBackendUpdate = (payload: BackendDuququMatchState) => {
+      if (payload.matchId !== matchState.matchId) return;
+      const prev = duququMatchRef.current;
+      if (!prev) return;
+      const roundChanged = payload.currentRound !== prev.currentRound;
+      const updated: DuququMatchState = {
+        ...prev,
+        status: payload.status,
+        currentRound: payload.currentRound,
+        aIsWhite: payload.aIsWhite,
+        winsA: payload.winsA,
+        draws: payload.draws,
+        lossesA: payload.lossesA,
+      };
+      setDuququMatch(updated);
+      duququMatchRef.current = updated;
+
+      if (payload.currentGameId && payload.currentGameId !== gameId) {
+        setGameId(payload.currentGameId);
+      }
+      if (roundChanged) {
+        const whiteSettings = payload.aIsWhite ? prev.contenderA : prev.contenderB;
+        const blackSettings = payload.aIsWhite ? prev.contenderB : prev.contenderA;
+        const whiteName = payload.aIsWhite ? prev.nameA : prev.nameB;
+        const blackName = payload.aIsWhite ? prev.nameB : prev.nameA;
+        setPlayers({ white: whiteSettings, black: blackSettings });
+        setFen(prev.initialFen);
+        const h = store.getState().headers;
+        setHeaders({
+          ...h,
+          white: whiteName,
+          black: blackName,
+          round: `${payload.currentRound}/${payload.totalRounds}`,
+          result: "*",
+          fen: prev.initialFen,
+        });
+        setTabs((tabs) =>
+          tabs.map((tab) =>
+            tab.value === activeTab ? { ...tab, name: `${whiteName} vs. ${blackName}` } : tab,
+          ),
+        );
+      }
+      if (payload.status === "finished") {
+        setDuququSummaryOpen(true);
+        setGameState("gameOver");
+        try {
+          (window as unknown as { AndroidKeepAlive?: { stop?: (tag: string) => void } })
+            .AndroidKeepAlive?.stop?.(`match:${payload.matchId}`);
+        } catch {}
+      } else if (payload.status === "stopped") {
+        setGameState("gameOver");
+        try {
+          (window as unknown as { AndroidKeepAlive?: { stop?: (tag: string) => void } })
+            .AndroidKeepAlive?.stop?.(`match:${payload.matchId}`);
+        } catch {}
+      }
+    };
+
+    const unlisten = listen<BackendDuququMatchState>("duququ-match-update", ({ payload }) => {
+      applyBackendUpdate(payload);
+    });
+
+    const syncOnResume = async () => {
+      if (document.visibilityState && document.visibilityState !== "visible") return;
+      try {
+        const latest = await invoke<BackendDuququMatchState | null>("get_duququ_match_state", {
+          matchId: matchState.matchId,
+        });
+        if (latest) {
+          applyBackendUpdate(latest);
+          if (latest.currentGameId) {
+            const res = await commands.getGameState(latest.currentGameId);
+            if (res.status === "ok") {
+              syncTreeWithMovesRef.current(mapBackendMoves(res.data.moves));
+              setWhiteTime(res.data.whiteTime !== null ? Number(res.data.whiteTime) : null);
+              setBlackTime(res.data.blackTime !== null ? Number(res.data.blackTime) : null);
+            }
+          }
+        }
+      } catch {
+        // ignore
+      }
+    };
+
+    document.addEventListener("visibilitychange", syncOnResume);
+    window.addEventListener("focus", syncOnResume);
+    return () => {
+      unlisten.then((f) => f());
+      document.removeEventListener("visibilitychange", syncOnResume);
+      window.removeEventListener("focus", syncOnResume);
+    };
+  }, [activeTab, duququMatch?.matchId, duququMatch?.backendDriven, gameId, setFen, setGameId, setGameState, setHeaders, setPlayers, setTabs, store]);
+
   const movable = useMemo(() => {
     if (players.white.type === "human" && players.black.type === "human") {
       return "turn";
@@ -938,6 +1127,14 @@ function BoardGame() {
       nextRoundTimerRef.current = null;
     }
     if (duququMatchRef.current?.status === "running") {
+      const mid = duququMatchRef.current.matchId;
+      if (duququMatchRef.current.backendDriven) {
+        void invoke("stop_duququ_match", { matchId: mid }).catch(() => {});
+        try {
+          (window as unknown as { AndroidKeepAlive?: { stop?: (tag: string) => void } })
+            .AndroidKeepAlive?.stop?.(`match:${mid}`);
+        } catch {}
+      }
       setDuququMatch((prev) => (prev ? { ...prev, status: "stopped" } : null));
     }
     if (!gameId) return;

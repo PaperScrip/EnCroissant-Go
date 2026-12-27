@@ -753,3 +753,42 @@ export const enableAllAtom = atom(null, (get, set, value: boolean) => {
         set(atom, { ...get(atom), enabled: value });
     }
 });
+
+
+// ==================== EnCroissant-Go v0.13 Spectator & UI Settings ====================
+
+export interface FollowedLichessPlayer {
+    id: string;
+    username: string;
+    title?: string | null;
+}
+
+export const watchFollowedPlayersAtom = atomWithStorage<FollowedLichessPlayer[]>(
+    "watch-followed-players",
+    [],
+);
+
+export const watchRecArrowColorAtom = atomWithStorage<string>(
+    "watch-rec-arrow-color",
+    "#90EE90",
+);
+
+export const watchRecArrowOpacityAtom = atomWithStorage<number>(
+    "watch-rec-arrow-opacity",
+    70,
+);
+
+export const watchQuickReportEnabledAtom = atomWithStorage<boolean>(
+    "watch-quick-report-enabled",
+    true,
+);
+
+export const watchQuickReportEngineAtom = atomWithStorage<string>(
+    "watch-quick-report-engine",
+    "",
+);
+
+export const watchQuickReportDepthAtom = atomWithStorage<number>(
+    "watch-quick-report-depth",
+    8,
+);

@@ -1,89 +1,134 @@
 import { Button, Group, Modal, Stack, Text, TextInput } from "@mantine/core";
+import { notifications } from "@mantine/notifications";
 import { useNavigate } from "@tanstack/react-router";
-import { useSetAtom, useStore as useJotaiStore } from "jotai";
+import { invoke } from "@tauri-apps/api/core";
+import { useAtom, useSetAtom } from "jotai";
 import { useState } from "react";
-import { activeTabAtom, tabFamily, tabsAtom } from "@/state/atoms";
-import { createTab } from "@/utils/tabs";
-import { parseLichessGameLink, probeLichessGame, registerWatchTab } from "@/utils/lichess/watch";
+import { activeTabAtom, tabsAtom, watchFollowedPlayersAtom } from "@/state/atoms";
+import { parseLichessGameLink, parseLichessWatchInput } from "@/utils/lichess/watch";
+import { openLichessWatchTab } from "./openWatchTab";
 
-export function LichessWatchModal({ opened, onClose }: { opened: boolean; onClose: () => void }) {
-  const [value, setValue] = useState("");
+export function LichessWatchModal({
+  opened,
+  onClose,
+  mode = "smart",
+  onPlayerAdded,
+}: {
+  opened: boolean;
+  onClose: () => void;
+  mode?: "smart" | "player";
+  onPlayerAdded?: () => void;
+}) {
+  const [input, setInput] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const setTabs = useSetAtom(tabsAtom);
   const setActiveTab = useSetAtom(activeTabAtom);
-  const jotai = useJotaiStore();
+  const [followed, setFollowed] = useAtom(watchFollowedPlayersAtom);
   const navigate = useNavigate();
 
-  async function submit() {
+  const submit = async () => {
+    const raw = input.trim();
+    if (!raw) {
+      setError(mode === "player" ? "请输入 Lichess 用户名或棋手主页链接" : "请输入 Lichess 对局链接或棋手用户名");
+      return;
+    }
     setError(null);
-    const parsed = parseLichessGameLink(value);
-    if (!parsed.ok) {
-      setError("链接格式无效：请输入 Lichess 对局链接，例如 https://lichess.org/abcd1234");
+
+    if (mode === "smart") {
+      // Full game URL opens spectator board immediately
+      if (/lichess\.org\//i.test(raw) && !/lichess\.org\/@\//i.test(raw)) {
+        const parsed = parseLichessGameLink(raw);
+        if (!parsed.ok) {
+          setError("无法解析该 Lichess 对局链接，请检查格式（例如 https://lichess.org/xxxxxxxx）。");
+          return;
+        }
+        openLichessWatchTab({
+          info: { gameId: parsed.gameId, orientation: parsed.orientation, kind: "game" },
+          tabName: `观战 ${parsed.gameId}`,
+          setTabs,
+          setActiveTab,
+        });
+        setInput("");
+        onClose();
+        void navigate({ to: "/" });
+        return;
+      }
+    }
+
+    // Otherwise treat as player profile URL or username and look up on Lichess
+    const parsedInput = parseLichessWatchInput(raw);
+    if (!parsedInput || parsedInput.kind !== "player") {
+      setError("请输入有效的 Lichess 用户名、棋手主页链接（lichess.org/@/用户名）或完整对局链接。");
       return;
     }
+
     setLoading(true);
-    const probe = await probeLichessGame(parsed.gameId);
-    setLoading(false);
-    if (probe === "notfound") {
-      setError("找不到这盘对局：Lichess 上不存在该对局，请检查链接。");
-      return;
+    try {
+      const user = await invoke<{ id: string; username: string; title?: string | null }>(
+        "lichess_lookup_user",
+        { username: parsedInput.username },
+      );
+      const exists = followed.some((p) => p.id.toLowerCase() === user.id.toLowerCase());
+      if (!exists) {
+        setFollowed((prev) => [
+          ...prev,
+          { id: user.id.toLowerCase(), username: user.username, title: user.title ?? null },
+        ]);
+      }
+      notifications.show({
+        title: exists ? "已在关注列表" : "已添加关注棋手",
+        message: [user.title, user.username].filter(Boolean).join(" "),
+        color: "green",
+      });
+      setInput("");
+      onClose();
+      onPlayerAdded?.();
+    } catch (err) {
+      setError(typeof err === "string" ? err : String(err));
+    } finally {
+      setLoading(false);
     }
-    if (probe === "network") {
-      setError("网络连接失败：无法连接到 Lichess，请检查网络后重试。");
-      return;
-    }
-    const id = await createTab({
-      tab: { name: "观战 " + parsed.gameId, type: "analysis" },
-      setTabs,
-      setActiveTab,
-    });
-    registerWatchTab(id, { gameId: parsed.gameId, orientation: parsed.orientation });
-    jotai.set(tabFamily(id), "analysis");
-    window.dispatchEvent(new Event("ec-watch-registered"));
-    onClose();
-    setValue("");
-    void navigate({ to: "/" });
-  }
+  };
 
   return (
     <Modal
       opened={opened}
       onClose={onClose}
-      title="Lichess 观战"
+      title={mode === "player" ? "关注 Lichess 棋手" : "链接观战 / 关注棋手"}
       centered
-      className="lichess-watch-modal"
+      classNames={{ content: "lichess-watch-modal" }}
     >
-      <Stack gap="xs">
+      <Stack gap="sm">
+        <Text size="xs" c="dimmed">
+          {mode === "player"
+            ? "输入 Lichess 棋手用户名，或粘贴主页链接（如 https://lichess.org/@/DrNykterstein）。"
+            : "粘贴完整 Lichess 对局链接可直接进入实时观战；输入用户名或棋手主页链接将查询并添加到关注列表。"}
+        </Text>
         <TextInput
-          className="lichess-watch-input"
-          label="Lichess 对局链接"
-          placeholder="https://lichess.org/abcd1234"
-          value={value}
-          error={error ? true : undefined}
-          data-autofocus
+          label={mode === "player" ? "棋手用户名 / 主页链接" : "对局链接或棋手用户名"}
+          placeholder={
+            mode === "player"
+              ? "DrNykterstein 或 https://lichess.org/@/DrNykterstein"
+              : "https://lichess.org/xxxxxxxx 或 DrNykterstein"
+          }
+          value={input}
           onChange={(e) => {
-            setValue(e.currentTarget.value);
-            setError(null);
+            setInput(e.currentTarget.value);
+            if (error) setError(null);
           }}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && !loading) void submit();
+            if (e.key === "Enter") void submit();
           }}
+          error={error}
+          data-autofocus
         />
-        {error && (
-          <Text size="sm" c="red" className="lichess-watch-error">
-            {error}
-          </Text>
-        )}
-        <Text size="xs" c="dimmed">
-          打开后棋盘会自动跟随对局更新，可在右侧选择引擎进行分析。
-        </Text>
         <Group justify="flex-end" gap="xs">
-          <Button variant="default" onClick={onClose}>
+          <Button variant="default" onClick={onClose} disabled={loading}>
             取消
           </Button>
-          <Button className="lichess-watch-submit" loading={loading} onClick={() => void submit()}>
-            开始观战
+          <Button onClick={() => void submit()} loading={loading}>
+            {mode === "player" ? "查询并关注" : "确定"}
           </Button>
         </Group>
       </Stack>

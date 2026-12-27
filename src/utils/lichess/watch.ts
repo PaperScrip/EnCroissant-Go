@@ -1,7 +1,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
-import { parseUci } from "chessops";
+import { makeUci, parseUci } from "chessops";
 import { makeFen } from "chessops/fen";
-import { makeSan } from "chessops/san";
+import { makeSan, parseSan } from "chessops/san";
 import { produce } from "immer";
 import { atom } from "jotai";
 import type { TreeStore } from "@/state/store/tree";
@@ -35,7 +35,40 @@ export const watchStatesAtom = atom<Record<string, WatchUiState>>({});
 
 const STORAGE_KEY = "ec-lichess-watch-tabs";
 
-type WatchTabInfo = { gameId: string; orientation?: "white" | "black" };
+export interface WatchTabInfo {
+  gameId: string;
+  orientation?: "white" | "black";
+  kind?: "game" | "broadcast";
+  broadcastRoundId?: string;
+  broadcastGameId?: string;
+  whiteName?: string;
+  blackName?: string;
+  eventName?: string;
+}
+
+export type ParsedWatchInput =
+  | { kind: "game"; gameId: string; orientation?: "white" | "black" }
+  | { kind: "player"; username: string };
+
+export function parseLichessWatchInput(raw: string): ParsedWatchInput | null {
+  const s = raw.trim();
+  if (!s) return null;
+  const profileMatch = s.match(/^(?:https?:\/\/)?(?:www\.)?lichess\.org\/@\/([A-Za-z0-9_-]{2,40})(?:[/?#].*)?$/i);
+  if (profileMatch) {
+    return { kind: "player", username: profileMatch[1] };
+  }
+  if (/lichess\.org\//i.test(s)) {
+    const parsed = parseLichessGameLink(s);
+    if (parsed.ok) {
+      return { kind: "game", gameId: parsed.gameId, orientation: parsed.orientation };
+    }
+    return null;
+  }
+  if (/^[A-Za-z0-9_-]{2,40}$/.test(s)) {
+    return { kind: "player", username: s };
+  }
+  return null;
+}
 
 function readWatchTabs(): Record<string, WatchTabInfo> {
   try {
@@ -210,6 +243,15 @@ export class WatchSession {
   private update: (patch: Partial<WatchUiState>) => void;
   private setTabName: (name: string) => void;
   private orientation?: "white" | "black";
+  private kind: "game" | "broadcast";
+  private broadcastRoundId?: string;
+  private broadcastGameId?: string;
+  private whiteHint?: string;
+  private blackHint?: string;
+  private eventHint?: string;
+  private onInitialMoves?: (initialFen: string, uciMoves: string[]) => void;
+  private initialMovesTimer: ReturnType<typeof setTimeout> | null = null;
+  private initialMovesFired = false;
   private stopped = false;
   private sessionSeq = 0;
   private currentSession: string | null = null;
@@ -230,6 +272,13 @@ export class WatchSession {
     tabId: string;
     gameId: string;
     orientation?: "white" | "black";
+    kind?: "game" | "broadcast";
+    broadcastRoundId?: string;
+    broadcastGameId?: string;
+    whiteName?: string;
+    blackName?: string;
+    eventName?: string;
+    onInitialMoves?: (initialFen: string, uciMoves: string[]) => void;
     store: TreeStore;
     update: (patch: Partial<WatchUiState>) => void;
     setTabName: (name: string) => void;
@@ -237,6 +286,13 @@ export class WatchSession {
     this.tabId = opts.tabId;
     this.gameId = opts.gameId;
     this.orientation = opts.orientation;
+    this.kind = opts.kind ?? "game";
+    this.broadcastRoundId = opts.broadcastRoundId;
+    this.broadcastGameId = opts.broadcastGameId;
+    this.whiteHint = opts.whiteName;
+    this.blackHint = opts.blackName;
+    this.eventHint = opts.eventName;
+    this.onInitialMoves = opts.onInitialMoves;
     this.store = opts.store;
     this.update = opts.update;
     this.setTabName = opts.setTabName;
@@ -272,6 +328,9 @@ export class WatchSession {
     if (present < this.liveSans.length) this.liveSans = this.liveSans.slice(0, present);
     this.applied = this.liveSans.length;
     this.persistLine();
+    if (this.applied > 0 && !this.initialMovesFired) {
+      this.scheduleInitialMovesReport();
+    }
     if (this.orientation) {
       const h = this.store.getState().headers;
       if (h.orientation !== this.orientation) {
@@ -293,9 +352,37 @@ export class WatchSession {
     void this.connect();
   }
 
+  isPaused() {
+    return this.paused;
+  }
+
+  private scheduleInitialMovesReport() {
+    if (this.initialMovesFired || !this.onInitialMoves) return;
+    if (this.initialMovesTimer) clearTimeout(this.initialMovesTimer);
+    this.initialMovesTimer = setTimeout(() => {
+      this.initialMovesTimer = null;
+      if (this.stopped || this.initialMovesFired || !this.onInitialMoves) return;
+      if (this.liveSans.length === 0) return;
+      const root = this.store.getState().root;
+      const uciMoves: string[] = [];
+      let cur = root;
+      for (const san of this.liveSans) {
+        const child = cur.children.find((c) => c.san === san);
+        if (!child || !child.move) break;
+        uciMoves.push(makeUci(child.move));
+        cur = child;
+      }
+      if (uciMoves.length > 0) {
+        this.initialMovesFired = true;
+        this.onInitialMoves(root.fen, uciMoves);
+      }
+    }, 450);
+  }
+
   stop() {
     this.stopped = true;
     if (this.retryTimer) clearTimeout(this.retryTimer);
+    if (this.initialMovesTimer) clearTimeout(this.initialMovesTimer);
     this.unsubscribe?.();
     if (this.currentSession) {
       void invoke("lichess_watch_stop", { session: this.currentSession }).catch(() => {});
@@ -316,7 +403,134 @@ export class WatchSession {
     this.setPaused(!this.paused);
   }
 
+  private async connectBroadcast() {
+    if (this.stopped || this.finished || !this.broadcastRoundId) return;
+    const session = `watch-bc-${this.tabId}-${++this.sessionSeq}`;
+    this.currentSession = session;
+    let notFound = false;
+    let sawFinal = false;
+    let pgnBuf: string[] = [];
+
+    const flushPgnBlock = () => {
+      const text = pgnBuf.join("\n").trim();
+      pgnBuf = [];
+      if (!text) return;
+      const headers: Record<string, string> = {};
+      const headerRe = /^\[(\w+)\s+"([^"]*)"\]\s*$/gm;
+      let m: RegExpExecArray | null;
+      while ((m = headerRe.exec(text)) !== null) {
+        headers[m[1]] = m[2];
+      }
+      const white = headers.White ?? "";
+      const black = headers.Black ?? "";
+      const gameUrl = headers.GameURL ?? headers.Site ?? "";
+      const matchesId =
+        Boolean(this.broadcastGameId) &&
+        (gameUrl.includes(this.broadcastGameId!) || (headers.LichessURL ?? "").includes(this.broadcastGameId!));
+      const matchesNames =
+        Boolean(this.whiteHint && this.blackHint) &&
+        white.toLowerCase() === this.whiteHint!.toLowerCase() &&
+        black.toLowerCase() === this.blackHint!.toLowerCase();
+      if (!matchesId && !matchesNames) return;
+
+      // Update board headers
+      const state = this.store.getState();
+      const h = state.headers;
+      state.setHeaders({
+        ...h,
+        white: white || this.whiteHint || h.white,
+        black: black || this.blackHint || h.black,
+        white_elo: headers.WhiteElo ? Number(headers.WhiteElo) || null : h.white_elo,
+        black_elo: headers.BlackElo ? Number(headers.BlackElo) || null : h.black_elo,
+        event: headers.Event || this.eventHint || h.event,
+        round: headers.Round || h.round,
+        site: gameUrl || `https://lichess.org/broadcast/-/-/${this.broadcastRoundId}`,
+      });
+      this.setTabName(`转播 ${white || this.whiteHint || "?"} vs ${black || this.blackHint || "?"}`);
+
+      // Strip headers, comments {..}, variations (..), NAGs $n, move numbers, results
+      const movetext = text
+        .replace(/^\[[^\]]*\]\s*$/gm, " ")
+        .replace(/\{[^}]*\}/g, " ")
+        .replace(/\([^)]*\)/g, " ")
+        .replace(/\$\d+/g, " ")
+        .replace(/\b\d+\.(?:\.\.)?/g, " ")
+        .replace(/\b(1-0|0-1|1\/2-1\/2|\*)\b/g, " ")
+        .trim();
+      const tokens = movetext ? movetext.split(/\s+/).filter(Boolean) : [];
+      const startFen = headers.FEN || this.store.getState().root.fen;
+      const [pos] = positionFromFen(startFen);
+      if (!pos) return;
+      if (this.applied === 0 && headers.FEN && this.store.getState().root.fen.split(" ")[0] !== headers.FEN.split(" ")[0]) {
+        this.store.getState().setFen(headers.FEN);
+      }
+      this.replayPly = 0;
+      for (const tok of tokens) {
+        const mv = parseSan(pos, tok);
+        if (!mv) break;
+        const uci = makeUci(mv);
+        pos.play(mv);
+        this.applyPosition({ fen: "", lm: uci });
+      }
+      const res = headers.Result;
+      if (res === "1-0" || res === "0-1" || res === "1/2-1/2") {
+        sawFinal = true;
+        this.finished = true;
+        this.persistLine();
+        this.update({ status: "finished", result: `对局结束：${res}` });
+      }
+    };
+
+    const channel = new Channel<WatchEvent>();
+    channel.onmessage = (ev) => {
+      if (this.stopped || session !== this.currentSession) return;
+      switch (ev.kind) {
+        case "open":
+          if (ev.status === 404) notFound = true;
+          else if (ev.status >= 200 && ev.status < 300) {
+            this.retry = 0;
+            this.update({ status: "live" });
+          }
+          break;
+        case "line": {
+          const line = ev.line;
+          if (line.startsWith("[Event ") && pgnBuf.some((l) => l.trim().length > 0)) {
+            flushPgnBlock();
+          }
+          pgnBuf.push(line);
+          if (line.trim() === "" && pgnBuf.some((l) => !l.startsWith("[") && l.trim().length > 0)) {
+            flushPgnBlock();
+          }
+          break;
+        }
+        default:
+          break;
+      }
+    };
+    try {
+      await invoke("lichess_broadcast_stream", {
+        session,
+        roundId: this.broadcastRoundId,
+        onEvent: channel,
+      });
+    } catch {
+      // reconnect below
+    }
+    flushPgnBlock();
+    if (this.stopped || session !== this.currentSession) return;
+    this.currentSession = null;
+    if (notFound) {
+      this.update({ status: "notfound" });
+      return;
+    }
+    if (sawFinal) return;
+    this.scheduleReconnect();
+  }
+
   private async connect() {
+    if (this.kind === "broadcast") {
+      return this.connectBroadcast();
+    }
     if (this.stopped || this.finished) return;
     const session = `watch-${this.tabId}-${++this.sessionSeq}`;
     this.currentSession = session;
@@ -529,6 +743,9 @@ export class WatchSession {
     }
     this.programmatic = false;
     this.update({ plies: this.applied, liveSans: [...this.liveSans] });
+    if (this.applied > 0 && !this.initialMovesFired) {
+      this.scheduleInitialMovesReport();
+    }
   }
 
   private onFinished(msg: Record<string, unknown>) {

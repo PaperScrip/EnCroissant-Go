@@ -585,13 +585,21 @@ impl GameController {
 
 pub struct GameManager {
     games: DashMap<GameId, Arc<RwLock<GameController>>>,
+    completion_notifiers: Arc<DashMap<GameId, tokio::sync::oneshot::Sender<GameState>>>,
 }
 
 impl GameManager {
     pub fn new() -> Self {
         Self {
             games: DashMap::new(),
+            completion_notifiers: Arc::new(DashMap::new()),
         }
+    }
+
+    pub fn subscribe_completion(&self, game_id: &str) -> tokio::sync::oneshot::Receiver<GameState> {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        self.completion_notifiers.insert(game_id.to_string(), tx);
+        rx
     }
 
     pub async fn start_game(
@@ -702,11 +710,13 @@ impl GameManager {
         let controller = Arc::new(RwLock::new(controller));
         self.games.insert(game_id.clone(), controller.clone());
 
+        let completion_notifiers = self.completion_notifiers.clone();
         tokio::spawn(game_loop(
             game_id,
             controller,
             shutdown_rx,
             move_notify_rx,
+            completion_notifiers,
             app,
         ));
 
@@ -1262,8 +1272,22 @@ async fn game_loop(
     controller: Arc<RwLock<GameController>>,
     mut shutdown_rx: watch::Receiver<bool>,
     mut move_notify_rx: tokio::sync::mpsc::Receiver<()>,
+    completion_notifiers: Arc<DashMap<GameId, tokio::sync::oneshot::Sender<GameState>>>,
     app: AppHandle,
 ) {
+    let has_engine = {
+        let ctrl = controller.read().await;
+        matches!(ctrl.config.white, PlayerConfig::Engine { .. })
+            || matches!(ctrl.config.black, PlayerConfig::Engine { .. })
+    };
+    let _keep_alive = if has_engine {
+        Some(crate::android_keepalive::acquire(
+            format!("game:{}", game_id),
+            "EnCroissant-Go 引擎对局运行中",
+        ))
+    } else {
+        None
+    };
     let mut clock_interval = interval(Duration::from_millis(100));
     let mut engine_task: Option<tokio::task::JoinHandle<Result<(), Error>>> = None;
 
@@ -1384,6 +1408,13 @@ async fn game_loop(
         }
     }
 
+    let final_state = {
+        let ctrl = controller.read().await;
+        ctrl.get_state()
+    };
+    if let Some((_, tx)) = completion_notifiers.remove(&game_id) {
+        let _ = tx.send(final_state);
+    }
     info!("Game loop ended for {}", game_id);
 }
 
@@ -1633,4 +1664,384 @@ pub async fn get_game_engine_logs(
     state: tauri::State<'_, crate::AppState>,
 ) -> Result<Vec<EngineLog>, Error> {
     state.game_manager.get_engine_logs(&game_id, &color).await
+}
+
+
+// ==================== Backend-Driven Multi-Round 斗蛐蛐 ====================
+
+use once_cell::sync::Lazy;
+use std::sync::atomic::{AtomicBool, Ordering};
+use tauri::{Emitter, Manager};
+
+#[derive(Clone, Debug, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DuququMatchConfig {
+    pub match_id: String,
+    pub tab_id: String,
+    pub total_rounds: u32,
+    pub contender_a: PlayerConfig,
+    pub contender_b: PlayerConfig,
+    pub name_a: String,
+    pub name_b: String,
+    pub elo_a: Option<i32>,
+    pub elo_b: Option<i32>,
+    pub time_control_a: Option<TimeControl>,
+    pub time_control_b: Option<TimeControl>,
+    pub a_is_white_round1: bool,
+    pub initial_fen: Option<String>,
+    #[serde(default)]
+    pub initial_moves: Vec<String>,
+    pub opening_book: Option<OpeningBookConfig>,
+    pub db_path: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DuququMatchState {
+    pub match_id: String,
+    pub tab_id: String,
+    pub status: String, // "running" | "finished" | "stopped"
+    pub total_rounds: u32,
+    pub current_round: u32,
+    pub name_a: String,
+    pub name_b: String,
+    pub a_is_white: bool,
+    pub wins_a: u32,
+    pub draws: u32,
+    pub losses_a: u32,
+    pub current_game_id: String,
+    pub saved_rounds: u32,
+    pub last_error: Option<String>,
+}
+
+struct DuququMatchRecord {
+    state: RwLock<DuququMatchState>,
+    stop_flag: AtomicBool,
+}
+
+static DUQUQU_MATCHES: Lazy<DashMap<String, Arc<DuququMatchRecord>>> = Lazy::new(DashMap::new);
+
+fn format_tc_header(tc: &Option<TimeControl>) -> String {
+    match tc {
+        None => "-".to_string(),
+        Some(t) => {
+            let secs = t.initial_time / 1000;
+            let inc = t.increment / 1000;
+            if inc > 0 {
+                format!("{}+{}", secs, inc)
+            } else {
+                format!("{}", secs)
+            }
+        }
+    }
+}
+
+fn outcome_from_game_result(res: &GameResult) -> &'static str {
+    match res {
+        GameResult::WhiteWins { .. } => "1-0",
+        GameResult::BlackWins { .. } => "0-1",
+        GameResult::Draw { .. } => "1/2-1/2",
+    }
+}
+
+fn build_pgn_from_game_state(
+    state: &GameState,
+    event: &str,
+    round: &str,
+    white_elo: Option<i32>,
+    black_elo: Option<i32>,
+    white_tc: &Option<TimeControl>,
+    black_tc: &Option<TimeControl>,
+) -> Option<String> {
+    let outcome = match &state.status {
+        GameStatus::Finished { result } => outcome_from_game_result(result),
+        GameStatus::Playing => return None,
+    };
+    let now = chrono::Local::now();
+    let date_str = now.format("%Y.%m.%d").to_string();
+    let time_str = now.format("%H:%M:%S").to_string();
+
+    let mut headers = Vec::new();
+    headers.push(format!("[Event \"{}\"]", event.replace('"', "'")));
+    headers.push("[Site \"EnCroissant-Go\"]".to_string());
+    headers.push(format!("[Date \"{}\"]", date_str));
+    headers.push(format!("[Time \"{}\"]", time_str));
+    headers.push(format!("[Round \"{}\"]", round));
+    headers.push(format!("[White \"{}\"]", state.white_player.replace('"', "'")));
+    headers.push(format!("[Black \"{}\"]", state.black_player.replace('"', "'")));
+    headers.push(format!("[Result \"{}\"]", outcome));
+    if let Some(elo) = white_elo {
+        headers.push(format!("[WhiteElo \"{}\"]", elo));
+    }
+    if let Some(elo) = black_elo {
+        headers.push(format!("[BlackElo \"{}\"]", elo));
+    }
+    let wtc = format_tc_header(white_tc);
+    let btc = format_tc_header(black_tc);
+    if wtc == btc {
+        if wtc != "-" {
+            headers.push(format!("[TimeControl \"{}\"]", wtc));
+        }
+    } else {
+        headers.push(format!("[WhiteTimeControl \"{}\"]", wtc));
+        headers.push(format!("[BlackTimeControl \"{}\"]", btc));
+    }
+    let std_fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+    if state.initial_fen != std_fen && !state.initial_fen.is_empty() {
+        headers.push("[SetUp \"1\"]".to_string());
+        headers.push(format!("[FEN \"{}\"]", state.initial_fen));
+    }
+
+    let mut pos = parse_fen_to_position(&state.initial_fen).ok()?;
+    let mut movetext = String::new();
+    let mut fullmove = pos.fullmoves().get();
+    let mut first_black = pos.turn() == Color::Black;
+
+    for m in &state.moves {
+        let uci: shakmaty::uci::UciMove = m.uci.parse().ok()?;
+        let mv = uci.to_move(&pos).ok()?;
+        let is_white = pos.turn() == Color::White;
+        if is_white {
+            if !movetext.is_empty() {
+                movetext.push(' ');
+            }
+            movetext.push_str(&format!("{}. ", fullmove));
+        } else if first_black {
+            movetext.push_str(&format!("{}... ", fullmove));
+            first_black = false;
+        } else {
+            movetext.push(' ');
+        }
+        let san = shakmaty::san::SanPlus::from_move_and_play_unchecked(&mut pos, mv);
+        movetext.push_str(&san.to_string());
+        if !is_white {
+            fullmove += 1;
+        }
+    }
+
+    if !movetext.is_empty() {
+        movetext.push(' ');
+    }
+    movetext.push_str(outcome);
+
+    Some(format!("{}\n\n{}\n", headers.join("\n"), movetext))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn start_duququ_match(
+    config: DuququMatchConfig,
+    app: AppHandle,
+) -> Result<DuququMatchState, Error> {
+    let total_rounds = config.total_rounds.clamp(1, 200);
+    let match_id = config.match_id.clone();
+    let round1_game_id = format!("{}-match-{}-r1", config.tab_id, match_id);
+
+    let initial_state = DuququMatchState {
+        match_id: match_id.clone(),
+        tab_id: config.tab_id.clone(),
+        status: "running".to_string(),
+        total_rounds,
+        current_round: 1,
+        name_a: config.name_a.clone(),
+        name_b: config.name_b.clone(),
+        a_is_white: config.a_is_white_round1,
+        wins_a: 0,
+        draws: 0,
+        losses_a: 0,
+        current_game_id: round1_game_id.clone(),
+        saved_rounds: 0,
+        last_error: None,
+    };
+
+    let record = Arc::new(DuququMatchRecord {
+        state: RwLock::new(initial_state.clone()),
+        stop_flag: AtomicBool::new(false),
+    });
+    DUQUQU_MATCHES.insert(match_id.clone(), record.clone());
+
+    let app_clone = app.clone();
+    tokio::spawn(async move {
+        let _keep_alive = crate::android_keepalive::acquire(
+            format!("match:{}", match_id),
+            format!("斗蛐蛐后台运行中 (0/{})", total_rounds),
+        );
+
+        let mut a_is_white = config.a_is_white_round1;
+        let mut wins_a = 0u32;
+        let mut draws = 0u32;
+        let mut losses_a = 0u32;
+        let mut saved_rounds = 0u32;
+
+        for round in 1..=total_rounds {
+            if record.stop_flag.load(Ordering::SeqCst) {
+                break;
+            }
+
+            let round_game_id = format!("{}-match-{}-r{}", config.tab_id, match_id, round);
+            {
+                let mut st = record.state.write().await;
+                st.current_round = round;
+                st.a_is_white = a_is_white;
+                st.current_game_id = round_game_id.clone();
+                let _ = app_clone.emit("duququ-match-update", st.clone());
+            }
+
+            let (mut white_cfg, mut black_cfg, white_name, black_name, white_elo, black_elo, white_tc, black_tc) =
+                if a_is_white {
+                    (
+                        config.contender_a.clone(),
+                        config.contender_b.clone(),
+                        config.name_a.clone(),
+                        config.name_b.clone(),
+                        config.elo_a,
+                        config.elo_b,
+                        config.time_control_a.clone(),
+                        config.time_control_b.clone(),
+                    )
+                } else {
+                    (
+                        config.contender_b.clone(),
+                        config.contender_a.clone(),
+                        config.name_b.clone(),
+                        config.name_a.clone(),
+                        config.elo_b,
+                        config.elo_a,
+                        config.time_control_b.clone(),
+                        config.time_control_a.clone(),
+                    )
+                };
+
+            match &mut white_cfg {
+                PlayerConfig::Engine { name, .. } | PlayerConfig::Human { name } => *name = white_name,
+            }
+            match &mut black_cfg {
+                PlayerConfig::Engine { name, .. } | PlayerConfig::Human { name } => *name = black_name,
+            }
+
+            let game_cfg = GameConfig {
+                white: white_cfg,
+                black: black_cfg,
+                white_time_control: white_tc.clone(),
+                black_time_control: black_tc.clone(),
+                initial_fen: config.initial_fen.clone(),
+                initial_moves: config.initial_moves.clone(),
+                opening_book: config.opening_book.clone(),
+            };
+
+            let app_state = app_clone.state::<crate::AppState>();
+            let rx = app_state.game_manager.subscribe_completion(&round_game_id);
+            if let Err(err) = app_state
+                .game_manager
+                .start_game(round_game_id.clone(), game_cfg, app_clone.clone())
+                .await
+            {
+                let mut st = record.state.write().await;
+                st.status = "stopped".to_string();
+                st.last_error = Some(format!("{:?}", err));
+                let _ = app_clone.emit("duququ-match-update", st.clone());
+                return;
+            }
+
+            let final_state = match rx.await {
+                Ok(s) => s,
+                Err(_) => break,
+            };
+
+            if record.stop_flag.load(Ordering::SeqCst) {
+                break;
+            }
+
+            if let GameStatus::Finished { ref result } = final_state.status {
+                let outcome = outcome_from_game_result(result);
+                if outcome == "1/2-1/2" {
+                    draws += 1;
+                } else if (outcome == "1-0" && a_is_white) || (outcome == "0-1" && !a_is_white) {
+                    wins_a += 1;
+                } else {
+                    losses_a += 1;
+                }
+
+                // Save PGN directly to DuckDB in Rust so screen-off rounds are never lost.
+                if let Some(ref db_path_str) = config.db_path {
+                    if let Some(pgn) = build_pgn_from_game_state(
+                        &final_state,
+                        "EnCroissant-Go 斗蛐蛐",
+                        &format!("{}/{}", round, total_rounds),
+                        white_elo,
+                        black_elo,
+                        &white_tc,
+                        &black_tc,
+                    ) {
+                        if let Ok(()) = crate::db::append_pgn_to_db(
+                            PathBuf::from(db_path_str),
+                            pgn,
+                            "本地对局库".to_string(),
+                            Some("EnCroissant-Go 对局模式与斗蛐蛐自动保存的对局".to_string()),
+                            app_state,
+                        )
+                        .await
+                        {
+                            saved_rounds += 1;
+                        }
+                    }
+                }
+            } else {
+                break;
+            }
+
+            {
+                let mut st = record.state.write().await;
+                st.wins_a = wins_a;
+                st.draws = draws;
+                st.losses_a = losses_a;
+                st.saved_rounds = saved_rounds;
+                let _ = app_clone.emit("duququ-match-update", st.clone());
+            }
+
+            if round < total_rounds {
+                a_is_white = !a_is_white;
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+        }
+
+        let mut st = record.state.write().await;
+        if record.stop_flag.load(Ordering::SeqCst) {
+            st.status = "stopped".to_string();
+        } else if st.status == "running" {
+            st.status = "finished".to_string();
+        }
+        let _ = app_clone.emit("duququ-match-update", st.clone());
+    });
+
+    Ok(initial_state)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_duququ_match_state(match_id: String) -> Option<DuququMatchState> {
+    if let Some(rec) = DUQUQU_MATCHES.get(&match_id) {
+        let st = rec.state.read().await;
+        Some(st.clone())
+    } else {
+        None
+    }
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn stop_duququ_match(
+    match_id: String,
+    state: tauri::State<'_, crate::AppState>,
+) -> Result<(), Error> {
+    if let Some(rec) = DUQUQU_MATCHES.get(&match_id) {
+        rec.stop_flag.store(true, Ordering::SeqCst);
+        let game_id = {
+            let mut st = rec.state.write().await;
+            st.status = "stopped".to_string();
+            st.current_game_id.clone()
+        };
+        let _ = state.game_manager.abort_game(&game_id).await;
+    }
+    Ok(())
 }

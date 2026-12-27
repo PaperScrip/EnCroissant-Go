@@ -78,6 +78,9 @@ export function getOpponentDisplayName(settings: OpponentSettings): string {
   if (settings.type === "human") {
     return settings.name?.trim() || "Player";
   }
+  if (settings.customName?.trim()) {
+    return settings.customName.trim();
+  }
   const engine = settings.engine;
   const base = engine?.name ?? "Engine";
   const opts = settings.engineSettings ?? engine?.settings ?? [];

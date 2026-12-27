@@ -7,6 +7,7 @@ import {
   IconChevronRight,
   IconChevronsLeft,
   IconChevronsRight,
+  IconSwitchVertical,
 } from "@tabler/icons-react";
 import {
   makeSquare,
@@ -65,6 +66,8 @@ import { updateCardPerformance } from "../files/opening";
 import { arrowColors } from "../panels/analysis/BestMoves";
 import AnnotationHint from "./AnnotationHint";
 import { WatchPauseButton } from "../watch/WatchPauseButton";
+import { getWatchSession } from "@/utils/lichess/watch";
+import { activeTabAtom, watchRecArrowColorAtom, watchRecArrowOpacityAtom } from "@/state/atoms";
 import { BoardBar } from "./BoardBar";
 import Clock from "./Clock";
 import EvalBar from "./EvalBar";
@@ -74,10 +77,28 @@ import PromotionModal from "./PromotionModal";
 
 function AndroidBoardNav() {
   const store = useContext(TreeStateContext)!;
+  const activeTab = useAtomValue(activeTabAtom);
   const next = useStore(store, (s) => s.goToNext);
   const previous = useStore(store, (s) => s.goToPrevious);
   const start = useStore(store, (s) => s.goToStart);
   const end = useStore(store, (s) => s.goToEnd);
+  const handleEnd = () => {
+    end();
+    if (activeTab) {
+      const session = getWatchSession(activeTab);
+      if (session?.isPaused()) {
+        session.setPaused(false);
+      }
+    }
+  };
+  const handleFlip = () => {
+    const state = store.getState();
+    const cur = state.headers.orientation || "white";
+    state.setHeaders({
+      ...state.headers,
+      orientation: cur === "black" ? "white" : "black",
+    });
+  };
   return (
     <div className="android-board-nav">
       <ActionIcon variant="default" size="lg" onClick={start} aria-label="First move">
@@ -89,10 +110,20 @@ function AndroidBoardNav() {
       <ActionIcon variant="default" size="lg" onClick={next} aria-label="Next move">
         <IconChevronRight />
       </ActionIcon>
-      <ActionIcon variant="default" size="lg" onClick={end} aria-label="Last move">
+      <ActionIcon variant="default" size="lg" onClick={handleEnd} aria-label="Last move">
         <IconChevronsRight />
       </ActionIcon>
       <WatchPauseButton />
+      <ActionIcon
+        variant="default"
+        size="lg"
+        onClick={handleFlip}
+        aria-label="翻转棋盘"
+        title="翻转棋盘"
+        className="flip-board-nav-btn"
+      >
+        <IconSwitchVertical />
+      </ActionIcon>
     </div>
   );
 }
@@ -788,6 +819,9 @@ function WatchRecArrowLayer({
   orientation: "white" | "black";
   rect: { left: number; top: number; width: number; height: number } | null;
 }) {
+  const arrowColor = useAtomValue(watchRecArrowColorAtom) || "#90EE90";
+  const arrowOpacityPct = useAtomValue(watchRecArrowOpacityAtom);
+  const arrowOpacity = Math.max(0.05, Math.min(1, (Number.isFinite(arrowOpacityPct) ? arrowOpacityPct : 70) / 100));
   const coords = (sq: string) => {
     const file = sq.charCodeAt(0) - 97;
     const rank = Number(sq[1]) - 1;
@@ -838,22 +872,24 @@ function WatchRecArrowLayer({
       <svg
         className="watch-rec-arrow-layer"
         data-watch-rec={`${rec.orig}${rec.dest}`}
+        data-arrow-color={arrowColor}
+        data-arrow-opacity={String(arrowOpacity)}
         viewBox="0 0 8 8"
         style={{ width: "100%", height: "100%", display: "block", overflow: "visible" }}
       >
-        <g opacity={0.7}>
+        <g opacity={arrowOpacity}>
           <line
             x1={from.x}
             y1={from.y}
             x2={baseX}
             y2={baseY}
-            stroke="#90EE90"
+            stroke={arrowColor}
             strokeWidth={0.18}
             strokeLinecap="round"
           />
           <polygon
             points={`${tipX},${tipY} ${leftX},${leftY} ${rightX},${rightY}`}
-            fill="#90EE90"
+            fill={arrowColor}
           />
         </g>
       </svg>

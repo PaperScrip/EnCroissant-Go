@@ -1,9 +1,12 @@
 import {
   ActionIcon,
   Card,
+  ColorInput,
   Group,
+  NumberInput,
   ScrollArea,
   Select,
+  Slider,
   Stack,
   Switch,
   Table,
@@ -28,7 +31,7 @@ import {
 } from "@tabler/icons-react";
 import { useLoaderData } from "@tanstack/react-router";
 import { open } from "@tauri-apps/plugin-dialog";
-import { useAtom } from "jotai";
+import { useAtom, useAtomValue } from "jotai";
 import { RESET } from "jotai/utils";
 import posthog from "posthog-js";
 import { useMemo, useRef, useState } from "react";
@@ -61,7 +64,13 @@ import {
   storedDocumentDirAtom,
   storedEnginesDirAtom,
   storedPuzzlesDirAtom,
+  enginesAtom,
   telemetryEnabledAtom,
+  watchQuickReportDepthAtom,
+  watchQuickReportEnabledAtom,
+  watchQuickReportEngineAtom,
+  watchRecArrowColorAtom,
+  watchRecArrowOpacityAtom,
 } from "@/state/atoms";
 import { keyMapAtom } from "@/state/keybinds";
 import { isAndroid } from "@/utils/platform";
@@ -87,6 +96,7 @@ type SettingCategory =
   | "sound"
   | "keybinds"
   | "directories"
+  | "watch"
   | "repertoire"
   | "privacy";
 
@@ -160,6 +170,19 @@ export default function Page() {
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   const [keyMap, setKeyMap] = useAtom(keyMapAtom);
+  const [watchArrowColor, setWatchArrowColor] = useAtom(watchRecArrowColorAtom);
+  const [watchArrowOpacity, setWatchArrowOpacity] = useAtom(watchRecArrowOpacityAtom);
+  const [quickReportEnabled, setQuickReportEnabled] = useAtom(watchQuickReportEnabledAtom);
+  const [quickReportEngine, setQuickReportEngine] = useAtom(watchQuickReportEngineAtom);
+  const [quickReportDepth, setQuickReportDepth] = useAtom(watchQuickReportDepthAtom);
+  const allEngines = useAtomValue(enginesAtom);
+  const localEngineOptions = useMemo(() => {
+    const locals = (allEngines ?? []).filter((e) => e.type === "local");
+    return [
+      { value: "", label: "自动（优先 Stockfish，无则选首个本地引擎）" },
+      ...locals.map((e) => ({ value: e.id, label: e.name })),
+    ];
+  }, [allEngines]);
   const [isNative, setIsNative] = useAtom(nativeBarAtom);
   const {
     dirs: {
@@ -676,8 +699,103 @@ export default function Page() {
       },
       // Privacy settings
       {
-        id: "telemetry",
-        category: "privacy",
+      id: "watch-rec-arrow-color",
+      category: "watch",
+      title: "观战推荐箭头颜色",
+      description: "观战时棋手着法与引擎推荐不同，标出引擎最佳着箭头的颜色（默认 #90EE90）",
+      keywords: ["watch", "spectator", "arrow", "color", "观战", "箭头", "颜色"],
+      render: () => (
+        <ColorInput
+          w={150}
+          size="sm"
+          format="hex"
+          value={watchArrowColor}
+          onChange={(val) => setWatchArrowColor(val || "#90EE90")}
+          swatches={["#90EE90", "#4ADE80", "#38BDF8", "#FACC15", "#FB923C", "#F472B6"]}
+          aria-label="观战推荐箭头颜色"
+        />
+      ),
+    },
+    {
+      id: "watch-rec-arrow-opacity",
+      category: "watch",
+      title: "观战推荐箭头不透明度",
+      description: "调整观战推荐箭头的不透明度（默认 70%）",
+      keywords: ["watch", "spectator", "arrow", "opacity", "观战", "箭头", "透明度"],
+      render: () => (
+        <Group gap="sm" w={200} wrap="nowrap">
+          <Slider
+            flex={1}
+            min={10}
+            max={100}
+            step={5}
+            value={watchArrowOpacity}
+            onChange={setWatchArrowOpacity}
+            label={(v) => `${v}%`}
+            aria-label="观战推荐箭头不透明度"
+          />
+          <Text size="sm" w={42} ta="right" fw={500}>
+            {watchArrowOpacity}%
+          </Text>
+        </Group>
+      ),
+    },
+    {
+      id: "watch-quick-report-enabled",
+      category: "watch",
+      title: "观战中途快速 Report",
+      description: "进入已开局的 Lichess 观战对局时，弹出独立进度窗口快速补全已走棋步的评注",
+      keywords: ["watch", "quick", "report", "观战", "快速", "分析", "评注"],
+      render: () => (
+        <Switch
+          size="lg"
+          onLabel={t("Common.On")}
+          offLabel={t("Common.Off")}
+          checked={quickReportEnabled}
+          onChange={(e) => setQuickReportEnabled(e.currentTarget.checked)}
+          aria-label="观战中途快速 Report"
+        />
+      ),
+    },
+    {
+      id: "watch-quick-report-engine",
+      category: "watch",
+      title: "快速 Report 引擎",
+      description: "选择观战中途快速分析使用的本地引擎（默认优先 Stockfish，无 SF 版自动回退）",
+      keywords: ["watch", "quick", "report", "engine", "stockfish", "观战", "引擎"],
+      render: () => (
+        <Select
+          w={220}
+          size="sm"
+          data={localEngineOptions}
+          value={quickReportEngine}
+          onChange={(v) => setQuickReportEngine(v ?? "")}
+          allowDeselect={false}
+          aria-label="快速 Report 引擎"
+        />
+      ),
+    },
+    {
+      id: "watch-quick-report-depth",
+      category: "watch",
+      title: "快速 Report 分析深度",
+      description: "观战中途快速补全评注的搜索深度（默认 8）",
+      keywords: ["watch", "quick", "report", "depth", "观战", "深度"],
+      render: () => (
+        <NumberInput
+          w={110}
+          size="sm"
+          min={2}
+          max={24}
+          value={quickReportDepth}
+          onChange={(v) => setQuickReportDepth(Math.max(2, Math.min(24, Number(v) || 8)))}
+          aria-label="快速 Report 分析深度"
+        />
+      ),
+    },
+    {
+      id: "telemetry",
+      category: "privacy",
         title: t("Settings.Privacy.Telemetry"),
         description: t("Settings.Privacy.Telemetry.Desc"),
         keywords: ["telemetry", "privacy", "analytics", "tracking"],
@@ -755,6 +873,11 @@ export default function Page() {
         title: t("Settings.Directories"),
         description: t("Settings.Directories.Desc"),
         icon: <IconFolder size="1rem" />,
+      },
+      watch: {
+        title: "观战设置",
+        description: "自定义 Lichess 观战时的引擎推荐箭头样式与中途进场快速 Report 选项",
+        icon: <IconSearch size="1rem" />,
       },
       repertoire: {
         title: t("Settings.Repertoire"),
@@ -902,6 +1025,9 @@ export default function Page() {
             <Tabs.Tab value="directories" leftSection={<IconFolder size="1rem" />}>
               {t("Settings.Directories")}
             </Tabs.Tab>
+            <Tabs.Tab value="watch" leftSection={<IconSearch size="1rem" />}>
+              观战设置
+            </Tabs.Tab>
             <Tabs.Tab value="repertoire" leftSection={<IconBook size="1rem" />}>
               {t("Settings.Repertoire")}
             </Tabs.Tab>
@@ -1010,6 +1136,16 @@ export default function Page() {
                     {t("Settings.Directories.Desc")}
                   </Text>
                   {renderCategorySettings("directories")}
+                </Tabs.Panel>
+
+                <Tabs.Panel value="watch">
+                  <Text size="lg" fw={500} className={classes.title}>
+                    观战设置
+                  </Text>
+                  <Text size="xs" c="dimmed" mt={3} mb="lg">
+                    自定义 Lichess 观战时的引擎推荐箭头样式与中途进场快速 Report 选项
+                  </Text>
+                  {renderCategorySettings("watch")}
                 </Tabs.Panel>
 
                 <Tabs.Panel value="repertoire">

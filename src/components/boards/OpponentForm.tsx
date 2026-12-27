@@ -39,6 +39,7 @@ export type OpponentSettings =
       engine: LocalEngine | null;
       go: GoMode;
       engineSettings?: EngineSettings;
+      customName?: string;
       timeUnit?: TimeType;
       incrementUnit?: TimeType;
     };
@@ -355,6 +356,19 @@ export function OpponentForm({
               }
             />
           )}
+          <TextInput
+            label="PGN 显示名称（可选）"
+            placeholder="留空则使用默认引擎名称"
+            size="xs"
+            value={opponent.customName ?? ""}
+            onChange={(e) => {
+              const val = e.currentTarget.value;
+              setOpponent((prev) => {
+                if (prev.type === "human") return prev;
+                return { ...prev, customName: val };
+              });
+            }}
+          />
           <Divider variant="dashed" label={t("Board.Opponent.EngineSettings", "Engine Settings")} />
           {opponent.engine && (
             <EngineSettingsForm
