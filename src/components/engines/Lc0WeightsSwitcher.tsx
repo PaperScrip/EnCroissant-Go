@@ -25,6 +25,7 @@ export default function Lc0WeightsSwitcher({
   busy,
   onDownloadStart,
   onDownloadEnd,
+  libraryOnly = false,
 }: {
   currentPath: string;
   onSelect: (path: string) => void;
@@ -32,6 +33,11 @@ export default function Lc0WeightsSwitcher({
   busy: boolean;
   onDownloadStart: (id: string) => void;
   onDownloadEnd: () => void;
+  /**
+   * Library mode (engines page): picking/downloading a net only stores it locally for
+   * Play Chess / the analysis selector. It never changes the analysis net or WeightsFile.
+   */
+  libraryOnly?: boolean;
 }) {
   const [opened, setOpened] = useState(false);
   const [categories, setCategories] = useState<Record<Lc0NetCategory, boolean>>({ large: true, medium: true, small: true, fun: true });
@@ -66,7 +72,7 @@ export default function Lc0WeightsSwitcher({
     if (opened) void refreshLocal();
   }, [opened, refreshLocal]);
 
-  const currentBase = baseName(currentPath || "");
+  const currentBase = libraryOnly ? "" : baseName(currentPath || "");
   const activeNet = useMemo(
     () => LC0_CURATED_NETS.find((n) => n.fileName === currentBase) ?? null,
     [currentBase],
@@ -85,6 +91,15 @@ export default function Lc0WeightsSwitcher({
     if (downloadingId || busy) return;
     const present = local[net.id];
     if (present) {
+      if (libraryOnly) {
+        setOpened(false);
+        notifications.show({
+          title: "该权重网已在本地",
+          message: `${net.name}：可在对局界面选择用于对局，或在「分析专用权重网」中选择用于分析。`,
+          color: "blue",
+        });
+        return;
+      }
       onSelect(present.path);
       setOpened(false);
       notifications.show({
@@ -109,13 +124,21 @@ export default function Lc0WeightsSwitcher({
         throw new Error("Downloaded file is empty or missing");
       }
       setLocal((prev) => ({ ...prev, [net.id]: { path: targetPath, size: check.data as number } }));
-      onSelect(targetPath);
+      if (!libraryOnly) onSelect(targetPath);
       setOpened(false);
-      notifications.show({
-        title: "权重网已下载并切换",
-        message: `${net.name} → ${targetPath}`,
-        color: "green",
-      });
+      notifications.show(
+        libraryOnly
+          ? {
+              title: "权重网已下载到本地",
+              message: `${net.name}：可在对局界面选择；分析专用权重网保持不变。`,
+              color: "green",
+            }
+          : {
+              title: "权重网已下载并切换",
+              message: `${net.name} → ${targetPath}`,
+              color: "green",
+            },
+      );
     } catch (e) {
       notifications.show({
         title: "Download failed",
@@ -177,7 +200,7 @@ export default function Lc0WeightsSwitcher({
           onClick={() => setOpened((o) => !o)}
           aria-expanded={opened}
         >
-          切换权重网 ({triggerLabel})
+          {libraryOnly ? "权重网库（下载 / 管理，不影响分析网）" : `切换权重网 (${triggerLabel})`}
         </Button>
       </Popover.Target>
       <Popover.Dropdown

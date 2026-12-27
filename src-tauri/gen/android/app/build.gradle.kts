@@ -22,8 +22,8 @@ android {
         applicationId = "org.encroissant.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = tauriProperties.getProperty("tauri.android.versionCode", "2").toInt()
-        versionName = tauriProperties.getProperty("tauri.android.versionName", "0.11")
+        versionCode = tauriProperties.getProperty("tauri.android.versionCode", "3").toInt()
+        versionName = tauriProperties.getProperty("tauri.android.versionName", "0.12")
     }
     buildTypes {
         getByName("debug") {

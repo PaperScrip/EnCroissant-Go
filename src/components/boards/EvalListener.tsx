@@ -17,6 +17,12 @@ import {
   firstEngineWithLinesFamily,
   tabEngineSettingsFamily,
 } from "@/state/atoms";
+import {
+  lc0AnalysisWeightsAtom,
+  resolveLc0AnalysisWeights,
+  withLc0AnalysisWeights,
+} from "@/utils/lc0AnalysisWeights";
+import { isLc0Engine } from "@/utils/rodentPersonalities";
 import { getVariationLine } from "@/utils/chess";
 import { getBestMoves as chessdbGetBestMoves } from "@/utils/chessdb/api";
 import { positionFromFen, swapMove } from "@/utils/chessops";
@@ -138,6 +144,9 @@ function EngineListener({
       tab: activeTab!,
     }),
   );
+  // Lc0 analysis always uses the dedicated analysis net, never the play WeightsFile.
+  const lc0AnalysisWeights = useAtomValue(lc0AnalysisWeightsAtom);
+  const engineIsLc0 = engine.type === "local" && isLc0Engine(engine as LocalEngine);
   useEffect(() => {
     if (!settings.enabled) return;
     const unlisten = events.bestMovesPayload.listen(({ payload }) => {
@@ -222,11 +231,24 @@ function EngineListener({
               name: s.name,
               value: s.value?.toString() || "",
             })) ?? [];
-          getBestMoves(activeTab!, settings.go, {
-            moves: searchingMoves,
-            fen: searchingFen,
-            extraOptions: options,
-          })
+          void (async () => {
+            let extraOptions = options;
+            if (engineIsLc0) {
+              try {
+                extraOptions = withLc0AnalysisWeights(
+                  options,
+                  await resolveLc0AnalysisWeights(lc0AnalysisWeights),
+                );
+              } catch {
+                // Leave options as-is; the backend falls back to the bundled net if missing.
+              }
+            }
+            return getBestMoves(activeTab!, settings.go, {
+              moves: searchingMoves,
+              fen: searchingFen,
+              extraOptions,
+            });
+          })()
             .then((moves) => {
               if (moves) {
                 const [progress, bestMoves] = moves;
@@ -262,6 +284,8 @@ function EngineListener({
       isGameOver,
       activeTab,
       getBestMoves,
+      engineIsLc0,
+      lc0AnalysisWeights,
       setEngineVariation,
       setEngineError,
       setProgress,

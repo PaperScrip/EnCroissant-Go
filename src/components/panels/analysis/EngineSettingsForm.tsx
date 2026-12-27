@@ -16,6 +16,9 @@ import type { GoMode } from "@/bindings";
 import GoModeInput from "@/components/common/GoModeInput";
 import { activeTabAtom, enginesAtom } from "@/state/atoms";
 import { type Engine, type EngineSettings, killEngine } from "@/utils/engines";
+import Lc0AnalysisWeightsSelect from "@/components/engines/Lc0AnalysisWeightsSelect";
+import { isLc0Engine } from "@/utils/rodentPersonalities";
+import type { LocalEngine } from "@/utils/engines";
 import CoresSlider from "./CoresSlider";
 import HashSlider from "./HashSlider";
 import LinesSlider from "./LinesSlider";
@@ -67,6 +70,10 @@ function EngineSettingsForm({
     <Stack>
       {!remote && !minimal && (
         <GoModeInput gameMode={gameMode} goMode={settings.go} setGoMode={setGoMode} />
+      )}
+
+      {!gameMode && engine.type === "local" && isLc0Engine(engine as LocalEngine) && (
+        <Lc0AnalysisWeightsSelect compact />
       )}
 
       {!minimal && multipv && (

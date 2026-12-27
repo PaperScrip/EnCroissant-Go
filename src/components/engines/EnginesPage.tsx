@@ -70,6 +70,7 @@ import {
   syncBundledAndroidEngines,
 } from "@/utils/bundledEngines";
 import { getEngineWeightsDir } from "@/utils/directories";
+import { baseName } from "./lc0CuratedNets";
 import { isAndroid } from "@/utils/platform";
 import { unwrap } from "@/utils/unwrap";
 import ConfirmModal from "../common/ConfirmModal";
@@ -80,6 +81,7 @@ import OpenFolderButton from "../common/OpenFolderButton";
 import LinesSlider from "../panels/analysis/LinesSlider";
 import AddEngine from "./AddEngine";
 import Lc0WeightsSwitcher from "./Lc0WeightsSwitcher";
+import Lc0AnalysisWeightsSelect from "./Lc0AnalysisWeightsSelect";
 
 export default function EnginesPage() {
   const { t } = useTranslation();
@@ -478,6 +480,15 @@ function EngineSettings({
         <SimpleGrid cols={2} className="engine-uci-grid">
           {completeOptions
             .filter((option: { type: string }) => option.type !== "check")
+            // Lc0 WeightsFile is the Play default; analysis uses 分析专用权重网 above.
+            .filter(
+              (option: any) =>
+                !(
+                  (engine.name.toLowerCase().includes("lc0") ||
+                    engine.path.toLowerCase().includes("liblc0")) &&
+                  String(option.value?.name).toLowerCase() === "weightsfile"
+                ),
+            )
             .map((option: any) => {
               return match(option)
                 .with({ type: "spin", value: P.select() }, (v: any) => {
@@ -872,7 +883,9 @@ function NeuralNetworkWeightsCard({
         throw new Error(res.error);
       }
 
-      if (!isZip) {
+      // Lc0: only save into the local library. Binding it to WeightsFile would change the
+      // engine default, and the analysis net is controlled solely by 分析专用权重网.
+      if (!isZip && !isLc0) {
         const bindName = finalName.toLowerCase().endsWith(".pb.gz")
           ? "WeightsFile"
           : finalName.toLowerCase().endsWith(".nnue")
@@ -887,7 +900,9 @@ function NeuralNetworkWeightsCard({
         title: "Resource downloaded",
         message: isZip
           ? `Extracted into ${weightsDir}`
-          : `Saved and bound to ${optionName}: ${targetPath}`,
+          : isLc0
+            ? `已保存到本地权重网库：${targetPath}（分析专用权重网保持不变）`
+            : `Saved and bound to ${optionName}: ${targetPath}`,
         color: "green",
       });
       setWeightUrl("");
@@ -917,6 +932,14 @@ function NeuralNetworkWeightsCard({
       if (typeof selected !== "string") return;
       const weightsDir = await getEngineWeightsDir();
       const destPath = await importLocalFileToDir(selected, weightsDir);
+      if (isLc0) {
+        notifications.show({
+          title: "Resource imported",
+          message: `已导入本地权重网库：${destPath}（分析专用权重网保持不变）`,
+          color: "green",
+        });
+        return;
+      }
       const bindName = destPath.toLowerCase().endsWith(".pb.gz")
         ? "WeightsFile"
         : destPath.toLowerCase().endsWith(".nnue")
@@ -953,10 +976,15 @@ function NeuralNetworkWeightsCard({
               </>
             ) : (
               <>
-                {optionName}:{" "}
+                {isLc0 ? "对局默认权重网 (Play)" : optionName}:{" "}
                 <Text span c={currentPath || isRodent ? "teal" : "dimmed"} fw={400}>
-                  {currentPath ||
-                    (isRodent ? "39 personalities pre-installed (default.txt)" : "(Not set)")}
+                  {currentPath
+                    ? isLc0
+                      ? baseName(currentPath)
+                      : currentPath
+                    : isRodent
+                      ? "39 personalities pre-installed (default.txt)"
+                      : "(Not set)"}
                 </Text>
               </>
             )}
@@ -971,11 +999,13 @@ function NeuralNetworkWeightsCard({
             </Button>
           )}
         </Group>
+        {isLc0 && <Lc0AnalysisWeightsSelect />}
         {isLc0 && (
           <Lc0WeightsSwitcher
+            libraryOnly
             currentPath={currentPath}
             busy={downloading}
-            onSelect={(path) => setSetting("WeightsFile", path, "")}
+            onSelect={() => {}}
             onDownloadStart={(id) => {
               downloadIdRef.current = id;
               setDownloadId(id);

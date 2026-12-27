@@ -9,6 +9,13 @@ import { commands, type GoMode } from "@/bindings";
 import { TreeStateContext } from "@/components/common/TreeStateContext";
 import { enginesAtom, referenceDbAtom } from "@/state/atoms";
 import type { LocalEngine } from "@/utils/engines";
+import {
+  lc0AnalysisWeightsAtom,
+  resolveLc0AnalysisWeights,
+  withLc0AnalysisWeights,
+} from "@/utils/lc0AnalysisWeights";
+import { isLc0Engine } from "@/utils/rodentPersonalities";
+import Lc0AnalysisWeightsSelect from "@/components/engines/Lc0AnalysisWeightsSelect";
 
 const reportSettingsAtom = atomWithStorage("report-settings", {
   novelty: true,
@@ -45,6 +52,7 @@ function ReportModal({
   const addAnalysis = useStore(store, (s) => s.addAnalysis);
 
   const [reportSettings, setReportSettings] = useAtom(reportSettingsAtom);
+  const lc0AnalysisWeights = useAtomValue(lc0AnalysisWeightsAtom);
 
   const form = useForm({
     initialValues: reportSettings,
@@ -69,15 +77,26 @@ function ReportModal({
     form.setValues({ ...reportSettings, engine });
   }, [localEngines, reportSettings]);
 
-  function analyze() {
+  async function analyze() {
     setReportSettings(form.values);
     setInProgress(true);
     closeReportingMode();
     const engine = localEngines.find((e) => e.id === form.values.engine);
-    const engineSettings = (engine?.settings ?? []).map((s) => ({
+    let engineSettings = (engine?.settings ?? []).map((s) => ({
       ...s,
       value: s.value?.toString() ?? "",
     }));
+    // Post-game report/review uses the dedicated Lc0 analysis net, not the play net.
+    if (engine && isLc0Engine(engine)) {
+      try {
+        engineSettings = withLc0AnalysisWeights(
+          engineSettings,
+          await resolveLc0AnalysisWeights(lc0AnalysisWeights),
+        );
+      } catch {
+        // Backend falls back to the bundled net when WeightsFile is missing.
+      }
+    }
 
     commands
       .analyzeGame(
@@ -126,6 +145,9 @@ function ReportModal({
             }
             {...form.getInputProps("engine")}
           />
+          {isLc0Engine(localEngines.find((e) => e.id === form.values.engine)) && (
+            <Lc0AnalysisWeightsSelect compact />
+          )}
           <Group wrap="nowrap">
             <Select
               allowDeselect={false}
