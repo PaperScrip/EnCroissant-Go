@@ -755,7 +755,7 @@ export const enableAllAtom = atom(null, (get, set, value: boolean) => {
 });
 
 
-// ==================== EnCroissant-Go v0.13 Spectator & UI Settings ====================
+// ==================== EnCroissant-Go v0.13+ Spectator & UI Settings ====================
 
 export interface FollowedLichessPlayer {
     id: string;
@@ -763,32 +763,80 @@ export interface FollowedLichessPlayer {
     title?: string | null;
 }
 
+export interface FollowedChessComPlayer {
+    username: string;
+    title?: string | null;
+}
+
+export interface WatchSelectedEvent {
+    tab: "broadcast" | "arena";
+    broadcast?: {
+        tourId: string;
+        tourName: string;
+        roundId: string;
+        roundName?: string;
+    };
+    arena?: {
+        id: string;
+        fullName: string;
+    };
+}
+
 export const watchFollowedPlayersAtom = atomWithStorage<FollowedLichessPlayer[]>(
     "watch-followed-players",
     [],
+    undefined,
+    { getOnInit: true },
+);
+
+export const watchFollowedChessComPlayersAtom = atomWithStorage<FollowedChessComPlayer[]>(
+    "watch-followed-chesscom-players",
+    [],
+    undefined,
+    { getOnInit: true },
+);
+
+export const watchSelectedEventAtom = atomWithStorage<WatchSelectedEvent | null>(
+    "watch-selected-event",
+    null,
+    undefined,
+    { getOnInit: true },
 );
 
 export const watchRecArrowColorAtom = atomWithStorage<string>(
     "watch-rec-arrow-color",
     "#90EE90",
+    undefined,
+    { getOnInit: true },
 );
 
 export const watchRecArrowOpacityAtom = atomWithStorage<number>(
     "watch-rec-arrow-opacity",
     70,
+    undefined,
+    { getOnInit: true },
 );
 
 export const watchQuickReportEnabledAtom = atomWithStorage<boolean>(
     "watch-quick-report-enabled",
     true,
+    undefined,
+    { getOnInit: true },
 );
 
 export const watchQuickReportEngineAtom = atomWithStorage<string>(
     "watch-quick-report-engine",
     "",
+    undefined,
+    { getOnInit: true },
 );
 
 export const watchQuickReportDepthAtom = atomWithStorage<number>(
     "watch-quick-report-depth",
     8,
+    undefined,
+    { getOnInit: true },
 );
+
+const playSelfAssistFamily = atomFamily((_tab: string) => atom(false));
+export const currentPlaySelfAssistAtom = tabValue(playSelfAssistFamily);

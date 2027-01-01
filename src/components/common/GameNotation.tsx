@@ -34,15 +34,12 @@ import { useStore } from "zustand";
 import Comment from "@/components/common/Comment";
 import { TreeStateContext } from "@/components/common/TreeStateContext";
 import {
-  activeTabAtom,
   currentInvisibleAtom,
   currentShowCommentsAtom,
   currentShowVariationsAtom,
   moveNotationTypeAtom,
   tableViewAtom,
-  watchStatesAtom,
 } from "@/state/atoms";
-import { getWatchLiveSans, getWatchTab } from "@/utils/lichess/watch";
 import { keyMapAtom } from "@/state/keybinds";
 import { formatScore } from "@/utils/score";
 import { getNodeAtPath, type TreeNode } from "@/utils/treeReducer";
@@ -84,12 +81,6 @@ function GameNotation({ topBar, controls }: { topBar?: boolean; controls?: React
   const showVariations = useAtomValue(currentShowVariationsAtom);
   const showComments = useAtomValue(currentShowCommentsAtom);
   const [tableView, setTableView] = useAtom(tableViewAtom);
-  const activeTab = useAtomValue(activeTabAtom);
-  const watchStates = useAtomValue(watchStatesAtom);
-  const watchLiveSans =
-    activeTab && getWatchTab(activeTab)
-      ? (watchStates[activeTab]?.liveSans ?? getWatchLiveSans(activeTab))
-      : null;
   const colorScheme = useComputedColorScheme("dark");
 
   const keyMap = useAtomValue(keyMapAtom);
@@ -97,29 +88,32 @@ function GameNotation({ topBar, controls }: { topBar?: boolean; controls?: React
   useHotkeys(keyMap.COPY_PGN.keys, () => copyPgn());
 
   return (
-    <Paper withBorder flex={1} style={{ position: "relative", overflow: "hidden" }}>
-      <Group h="100%" wrap="nowrap" align="stretch" gap={0}>
-        {controls && (
+    <Paper
+      withBorder
+      flex={invisible ? undefined : 1}
+      data-testid="game-notation-box"
+      data-collapsed={invisible ? "true" : "false"}
+      style={{
+        position: "relative",
+        overflow: "hidden",
+        flex: invisible ? "0 0 auto" : 1,
+      }}
+    >
+      <Group h={invisible ? "auto" : "100%"} wrap="nowrap" align="stretch" gap={0}>
+        {controls && !invisible && (
           <>
-            <ScrollArea type="never" py="md" mx="xs" className="notation-side-actions" style={{ flexShrink: 0 }}>
+            <ScrollArea type="never" py="md" mx="xs" style={{ flexShrink: 0 }}>
               {controls}
             </ScrollArea>
             <Divider orientation="vertical" />
           </>
         )}
-        <Stack h="100%" gap={0} style={{ flex: 1, minWidth: 0 }}>
-          {topBar && <NotationHeader />}
+        <Stack h={invisible ? "auto" : "100%"} gap={0} style={{ flex: 1, minWidth: 0 }}>
+          {topBar && <NotationHeader collapsed={Boolean(invisible)} />}
+          {!invisible && (
           <ScrollArea flex={1} offsetScrollbars scrollbars="y" viewportRef={viewport}>
             <Stack gap="xs">
               <Box>
-                {invisible && (
-                  <Overlay
-                    backgroundOpacity={0.6}
-                    color={colorScheme === "dark" ? "#1a1b1e" : undefined}
-                    blur={8}
-                    zIndex={2}
-                  />
-                )}
                 {showComments && rootComment && (
                   <Box p="sm" fz="sm">
                     <Comment comment={rootComment} />
@@ -129,7 +123,7 @@ function GameNotation({ topBar, controls }: { topBar?: boolean; controls?: React
                   <TableNotation targetRef={targetRef} />
                 ) : (
                   <Box pt="md" px="sm">
-                    <RenderVariationTree targetRef={targetRef} nodePath={[]} depth={0} first liveEndDepth={watchLiveSans ? watchLiveSans.length : null} />
+                    <RenderVariationTree targetRef={targetRef} nodePath={[]} depth={0} first />
                   </Box>
                 )}
               </Box>
@@ -150,25 +144,30 @@ function GameNotation({ topBar, controls }: { topBar?: boolean; controls?: React
               </Box>
             </Stack>
           </ScrollArea>
+          )}
         </Stack>
       </Group>
     </Paper>
   );
 }
 
-function NotationHeader() {
+function NotationHeader({ collapsed = false }: { collapsed?: boolean }) {
   const { t } = useTranslation();
   const [invisible, setInvisible] = useAtom(currentInvisibleAtom);
   const [showComments, setShowComments] = useAtom(currentShowCommentsAtom);
   const [showVariations, setShowVariations] = useAtom(currentShowVariationsAtom);
   const [tableView, setTableView] = useAtom(tableViewAtom);
   return (
-    <Stack gap="xs" pt="xs">
+    <Stack gap="xs" pt="xs" pb={collapsed ? "xs" : 0}>
       <Group justify="space-between" px="sm">
         <OpeningName />
         <Group gap="sm">
-          <Tooltip label={invisible ? t("Notation.ShowMoves") : t("Notation.HideMoves")}>
-            <ActionIcon onClick={() => setInvisible((v) => !v)}>
+          <Tooltip label={invisible ? "展开着法" : "收起着法"}>
+            <ActionIcon
+              onClick={() => setInvisible((v) => !v)}
+              aria-label={invisible ? "展开着法" : "收起着法"}
+              data-testid="notation-collapse-toggle"
+            >
               {invisible ? <IconEyeOff size="1rem" /> : <IconEye size="1rem" />}
             </ActionIcon>
           </Tooltip>
@@ -191,7 +190,7 @@ function NotationHeader() {
           </Tooltip>
         </Group>
       </Group>
-      <Divider />
+      {!collapsed && <Divider />}
     </Stack>
   );
 }
@@ -201,13 +200,11 @@ const RenderVariationTree = memo(
     nodePath,
     depth,
     first,
-    liveEndDepth,
     targetRef,
   }: {
     nodePath: number[];
     depth: number;
     first?: boolean;
-    liveEndDepth?: number | null;
     targetRef: React.RefObject<HTMLSpanElement | null>;
   }) {
     const store = useContext(TreeStateContext)!;
@@ -217,12 +214,9 @@ const RenderVariationTree = memo(
     const variations = node.children;
     const moveNotationType = useAtomValue(moveNotationTypeAtom);
 
-    const atLiveEnd = liveEndDepth != null && nodePath.length === liveEndDepth;
-    const varStart = atLiveEnd ? 0 : 1;
-
     const variationNodes = showVariations
-      ? variations.slice(varStart).map((variation, idx) => {
-          const variationIndex = idx + varStart;
+      ? variations.slice(1).map((variation, idx) => {
+          const variationIndex = idx + 1;
           const newPath = [...nodePath, variationIndex];
           return (
             <React.Fragment key={variation.fen}>
@@ -246,7 +240,7 @@ const RenderVariationTree = memo(
     const mainLinePath = [...nodePath, 0];
     return (
       <>
-        {variations.length > 0 && !atLiveEnd && (
+        {variations.length > 0 && (
           <CompleteMoveCell
             targetRef={targetRef}
             annotations={variations[0].annotations}
@@ -262,23 +256,15 @@ const RenderVariationTree = memo(
 
         <VariationCell moveNodes={variationNodes} />
 
-        {node.children.length > 0 && !atLiveEnd && (
-          <RenderVariationTree
-            targetRef={targetRef}
-            nodePath={mainLinePath}
-            depth={depth + 1}
-            liveEndDepth={liveEndDepth}
-          />
+        {node.children.length > 0 && (
+          <RenderVariationTree targetRef={targetRef} nodePath={mainLinePath} depth={depth + 1} />
         )}
       </>
     );
   },
   (prev, next) => {
     return (
-      equal(prev.nodePath, next.nodePath) &&
-      prev.depth === next.depth &&
-      prev.first === next.first &&
-      prev.liveEndDepth === next.liveEndDepth
+      equal(prev.nodePath, next.nodePath) && prev.depth === next.depth && prev.first === next.first
     );
   },
 );
@@ -296,7 +282,6 @@ type VariationItem = {
   type: "variations";
   variations: TreeNode[];
   parentPath: number[];
-  startIndex?: number;
 };
 type CommentItem = {
   type: "comment";
@@ -314,12 +299,6 @@ const TableNotation = memo(function TableNotation({
   const showComments = useAtomValue(currentShowCommentsAtom);
   const root = useStore(store, (s) => s.root);
   const moveNotationType = useAtomValue(moveNotationTypeAtom);
-  const activeTab = useAtomValue(activeTabAtom);
-  const watchStates = useAtomValue(watchStatesAtom);
-  const liveSans =
-    activeTab && getWatchTab(activeTab)
-      ? (watchStates[activeTab]?.liveSans ?? getWatchLiveSans(activeTab))
-      : null;
 
   const segments: Segment[] = [];
 
@@ -327,17 +306,6 @@ const TableNotation = memo(function TableNotation({
   let path: number[] = [];
 
   while (current.children.length > 0) {
-    if (liveSans !== null && path.length === liveSans.length) {
-      if (showVariations) {
-        segments.push({
-          type: "variations",
-          variations: current.children,
-          parentPath: path,
-          startIndex: 0,
-        });
-      }
-      break;
-    }
     const child = current.children[0];
     const childPath = [...path, 0];
     const isWhite = child.halfMoves % 2 === 1;
@@ -352,8 +320,7 @@ const TableNotation = memo(function TableNotation({
       let blackPath: number[] = [];
       let blackVariations: TreeNode[] = [];
 
-      const whiteIsLiveEnd = liveSans !== null && childPath.length === liveSans.length;
-      if (!whiteIsLiveEnd && child.children.length > 0) {
+      if (child.children.length > 0) {
         const blackChild = child.children[0];
         const bPath = [...childPath, 0];
         if (blackChild.halfMoves % 2 === 0) {
@@ -510,7 +477,7 @@ const TableNotation = memo(function TableNotation({
                 <td colSpan={3}>
                   <Box pl="sm" pt="xs">
                     {seg.variations.map((variation, vIdx) => {
-                      const variationPath = [...seg.parentPath, vIdx + (seg.startIndex ?? 1)];
+                      const variationPath = [...seg.parentPath, vIdx + 1];
                       return (
                         <Box key={variation.fen} className={styles.variationBorder} mb={4}>
                           <CompleteMoveCell

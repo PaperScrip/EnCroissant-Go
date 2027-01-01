@@ -73,6 +73,15 @@
 @media (max-height: 520px) and (orientation: landscape) {
   .tab {
     height: 1.7rem;
+    max-width: 190px;
+    overflow: hidden;
+  }
+
+  .tab .mantine-Button-label,
+  .tab span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .input {

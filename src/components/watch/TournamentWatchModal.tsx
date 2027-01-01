@@ -21,9 +21,9 @@ import {
 } from "@tabler/icons-react";
 import { useNavigate } from "@tanstack/react-router";
 import { invoke } from "@tauri-apps/api/core";
-import { useSetAtom } from "jotai";
+import { useAtom, useSetAtom } from "jotai";
 import { useCallback, useEffect, useState } from "react";
-import { activeTabAtom, tabsAtom } from "@/state/atoms";
+import { activeTabAtom, tabsAtom, watchSelectedEventAtom } from "@/state/atoms";
 import { openLichessWatchTab } from "./openWatchTab";
 
 interface BroadcastRoundItem {
@@ -81,7 +81,8 @@ export function TournamentWatchModal({
   opened: boolean;
   onClose: () => void;
 }) {
-  const [tab, setTab] = useState<string | null>("broadcast");
+  const [persistedEvent, setPersistedEvent] = useAtom(watchSelectedEventAtom);
+  const [tab, setTab] = useState<string | null>(persistedEvent?.tab ?? "broadcast");
   const setTabs = useSetAtom(tabsAtom);
   const setActiveTab = useSetAtom(activeTabAtom);
   const navigate = useNavigate();
@@ -233,11 +234,23 @@ export function TournamentWatchModal({
 
   useEffect(() => {
     if (!opened) return;
-    setSelectedBc(null);
-    setSelectedArena(null);
     void loadBroadcasts();
     void loadArenas();
-  }, [opened, loadBroadcasts, loadArenas]);
+    if (persistedEvent?.tab === "broadcast" && persistedEvent.broadcast) {
+      const bc = persistedEvent.broadcast;
+      setTab("broadcast");
+      setSelectedBc({
+        tour: { id: bc.tourId, name: bc.tourName },
+        round: { id: bc.roundId, name: bc.roundName ?? "Round" },
+      });
+      setRoundTabs([{ id: bc.roundId, name: bc.roundName ?? "Round" }]);
+      void loadBroadcastRound(bc.roundId);
+    } else if (persistedEvent?.tab === "arena" && persistedEvent.arena) {
+      const ar = persistedEvent.arena;
+      setTab("arena");
+      void loadArenaGames({ id: ar.id, fullName: ar.fullName });
+    }
+  }, [opened]);
 
   const watchBroadcastGame = (g: BroadcastGameItem) => {
     if (!selectedBc || !selectedRoundId) return;
@@ -337,6 +350,15 @@ export function TournamentWatchModal({
                       onClick={() => {
                         setSelectedBc(item);
                         setRoundTabs(item.rounds ?? [item.round]);
+                        setPersistedEvent({
+                          tab: "broadcast",
+                          broadcast: {
+                            tourId: item.tour.id,
+                            tourName: item.tour.name,
+                            roundId: item.round.id,
+                            roundName: item.round.name,
+                          },
+                        });
                         void loadBroadcastRound(item.round.id);
                       }}
                     >
@@ -373,6 +395,7 @@ export function TournamentWatchModal({
                     setSelectedBc(null);
                     setSelectedRoundId(null);
                     setRoundGames([]);
+                    setPersistedEvent(null);
                   }}
                 >
                   返回赛事列表
@@ -388,7 +411,20 @@ export function TournamentWatchModal({
                       key={r.id}
                       size="compact-xs"
                       variant={selectedRoundId === r.id ? "filled" : "default"}
-                      onClick={() => void loadBroadcastRound(r.id)}
+                      onClick={() => {
+                        if (selectedBc) {
+                          setPersistedEvent({
+                            tab: "broadcast",
+                            broadcast: {
+                              tourId: selectedBc.tour.id,
+                              tourName: selectedBc.tour.name,
+                              roundId: r.id,
+                              roundName: r.name,
+                            },
+                          });
+                        }
+                        void loadBroadcastRound(r.id);
+                      }}
                     >
                       {r.name}
                     </Button>
@@ -471,7 +507,13 @@ export function TournamentWatchModal({
                         p="xs"
                         radius="sm"
                         style={{ cursor: "pointer" }}
-                        onClick={() => void loadArenaGames(a)}
+                        onClick={() => {
+                          setPersistedEvent({
+                            tab: "arena",
+                            arena: { id: a.id, fullName: a.fullName || a.name || a.id },
+                          });
+                          void loadArenaGames(a);
+                        }}
                       >
                         <Group justify="space-between" wrap="nowrap" gap="xs">
                           <Stack gap={2} style={{ minWidth: 0 }}>
@@ -502,6 +544,7 @@ export function TournamentWatchModal({
                   onClick={() => {
                     setSelectedArena(null);
                     setArenaGames([]);
+                    setPersistedEvent(null);
                   }}
                 >
                   返回 Arena 列表

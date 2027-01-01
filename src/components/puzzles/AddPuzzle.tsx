@@ -152,6 +152,7 @@ function ExternalPuzzleImport({
 }) {
   const [url, setUrl] = useState("");
   const [loading, setLoading] = useState(false);
+  const [importingLocal, setImportingLocal] = useState(false);
 
   async function handleDownloadUrl() {
     const trimmed = url.trim();
@@ -197,26 +198,29 @@ function ExternalPuzzleImport({
   }
 
   async function handleImportLocal() {
+    setImportingLocal(true);
     try {
       const picked = await open({
         multiple: false,
-        title: "Import Puzzle Database (.duckdb / .db3)",
+        title: "导入本地谜题库 (.duckdb / .db3)",
       });
       if (typeof picked !== "string") return;
       const puzzlesDir = await getPuzzlesDir();
       const dest = await importLocalFileToDir(picked, puzzlesDir);
       setPuzzleDbs(await getPuzzleDatabases());
       notifications.show({
-        title: "Puzzle database imported",
-        message: `Saved to ${dest}`,
+        title: "谜题库导入成功",
+        message: `已保存到 ${dest}`,
         color: "green",
       });
     } catch (e) {
       notifications.show({
-        title: "Import failed",
+        title: "谜题库导入失败",
         message: e instanceof Error ? e.message : String(e),
         color: "red",
       });
+    } finally {
+      setImportingLocal(false);
     }
   }
 
@@ -249,10 +253,12 @@ function ExternalPuzzleImport({
           <Button
             size="xs"
             variant="default"
+            loading={importingLocal}
             leftSection={<IconFileImport size="0.9rem" />}
             onClick={() => void handleImportLocal()}
+            data-testid="puzzle-local-import-btn"
           >
-            Local
+            本地导入
           </Button>
         </Group>
       </Stack>

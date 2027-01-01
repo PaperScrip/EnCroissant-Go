@@ -104,33 +104,55 @@ export function WatchQuickReportModal({
   const lc0AnalysisWeights = useAtomValue(lc0AnalysisWeightsAtom);
 
   const taskId = `watch_quick_${tabId}`;
-  const { progress } = useProgress(taskId);
+  const { progress, clear: clearProgress } = useProgress(taskId);
   const [running, setRunning] = useState(false);
   const [engineLabel, setEngineLabel] = useState("");
   const canceledRef = useRef(false);
   const startedKeyRef = useRef<string | null>(null);
+  const onDoneRef = useRef(onDone);
+  const enginesRef = useRef(engines);
+  const lc0WeightsRef = useRef(lc0AnalysisWeights);
+  useEffect(() => {
+    onDoneRef.current = onDone;
+    enginesRef.current = engines;
+    lc0WeightsRef.current = lc0AnalysisWeights;
+  }, [onDone, engines, lc0AnalysisWeights]);
 
   const handleCancel = useCallback(() => {
     canceledRef.current = true;
+    startedKeyRef.current = null;
     setRunning(false);
+    clearProgress();
     void commands.cancelAnalysis(taskId).catch(() => {});
-    onDone();
-  }, [taskId, onDone]);
+    onDoneRef.current();
+  }, [taskId, clearProgress]);
 
   useEffect(() => {
-    if (!request || !enabled || request.uciMoves.length === 0) return;
-    const reqKey = `${tabId}:${request.initialFen}:${request.uciMoves.length}`;
+    if (!request) {
+      startedKeyRef.current = null;
+      setRunning(false);
+      return;
+    }
+    if (!enabled || request.uciMoves.length === 0) {
+      startedKeyRef.current = null;
+      setRunning(false);
+      onDoneRef.current();
+      return;
+    }
+
+    const reqKey = `${tabId}:${request.initialFen}:${request.uciMoves.length}:${configuredEngineId}:${depth}`;
     if (startedKeyRef.current === reqKey) return;
 
-    const locals = (engines ?? []).filter((e): e is LocalEngine => e.type === "local");
+    const locals = (enginesRef.current ?? []).filter((e): e is LocalEngine => e.type === "local");
     const chosen = pickQuickReportEngine(locals, configuredEngineId);
     if (!chosen) {
-      onDone();
+      onDoneRef.current();
       return;
     }
 
     startedKeyRef.current = reqKey;
     canceledRef.current = false;
+    clearProgress();
     setEngineLabel(chosen.name);
     setRunning(true);
 
@@ -145,7 +167,7 @@ export function WatchQuickReportModal({
           try {
             uciOpts = withLc0AnalysisWeights(
               uciOpts,
-              await resolveLc0AnalysisWeights(lc0AnalysisWeights),
+              await resolveLc0AnalysisWeights(lc0WeightsRef.current),
             );
           } catch {
             // fallback to bundled net
@@ -175,19 +197,21 @@ export function WatchQuickReportModal({
       } finally {
         if (!disposed) {
           setRunning(false);
-          onDone();
+          startedKeyRef.current = null;
+          onDoneRef.current();
         }
       }
     })();
 
     return () => {
       disposed = true;
+      startedKeyRef.current = null;
       if (!canceledRef.current) {
         canceledRef.current = true;
         void commands.cancelAnalysis(taskId).catch(() => {});
       }
     };
-  }, [request, enabled, engines, configuredEngineId, depth, lc0AnalysisWeights, tabId, taskId, store, onDone]);
+  }, [request, enabled, configuredEngineId, depth, tabId, taskId, store, clearProgress]);
 
   if (!running || !request || !enabled) return null;
 

@@ -1436,3 +1436,98 @@ a,
     line-height: 1.3 !important;
   }
 }
+
+/* EnCroissant-Go v0.14 nav-bar clocks (two-line 分 / 秒) */
+@media (max-height: 520px) and (orientation: landscape) {
+  .android-board-nav {
+    height: 100%;
+    justify-content: space-between !important;
+    align-items: center;
+    padding: 4px 2px !important;
+    width: 38px;
+  }
+
+  .android-board-nav-buttons {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.28rem;
+    margin-block: auto;
+  }
+
+  .android-board-nav .mantine-ActionIcon-root {
+    width: 2rem;
+    height: 1.95rem;
+  }
+
+  .nav-clock-badge {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    width: 34px;
+    padding: 3px 2px;
+    border-radius: 5px;
+    font-variant-numeric: tabular-nums;
+    font-weight: 700;
+    line-height: 1.05;
+    flex-shrink: 0;
+    opacity: 0.65;
+    border: 1px solid transparent;
+  }
+
+  .nav-clock-white {
+    background: #f1f3f5;
+    color: #1a1b1e;
+  }
+
+  .nav-clock-black {
+    background: #25262b;
+    color: #f8f9fa;
+    border-color: #373a40;
+  }
+
+  .nav-clock-active {
+    opacity: 1;
+    box-shadow: 0 0 0 1.5px var(--mantine-primary-color-filled);
+  }
+
+  .nav-clock-min {
+    font-size: 0.78rem;
+  }
+
+  .nav-clock-sec {
+    font-size: 0.68rem;
+    opacity: 0.85;
+  }
+}
+
+/* Keep the complete file preview board visible on short landscape screens. */
+@media (max-height: 600px) and (orientation: landscape) {
+  .file-card-stack {
+    --stack-gap: 8px;
+  }
+  .file-card-preview {
+    height: auto;
+    flex: 0 0 auto;
+    min-height: 0;
+    flex-grow: 4;
+    flex-basis: 0;
+    overflow: hidden;
+  }
+  .file-card-preview > .mantine-Group-root {
+    container-type: size;
+    flex-wrap: nowrap !important;
+    align-items: center;
+  }
+  .file-card-preview > .mantine-Group-root > :first-child {
+    flex: 0 0 auto;
+    width: min(100cqh, calc((100cqw - var(--mantine-spacing-md)) / 2));
+  }
+  .file-card-preview > .mantine-Group-root > :last-child {
+    flex: 1 1 0;
+    width: auto;
+    min-width: 0;
+  }
+}

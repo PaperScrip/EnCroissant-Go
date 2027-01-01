@@ -4,7 +4,10 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { match } from "ts-pattern";
+import { notifications } from "@mantine/notifications";
 import { commands, type UciOptionConfig } from "@/bindings";
+import { importLocalFileToDir } from "@/utils/bundledEngines";
+import { getEnginesDir } from "@/utils/directories";
 import { type LocalEngine, requiredEngineSettings } from "@/utils/engines";
 import { usePlatform } from "@/utils/files";
 import { unwrap } from "@/utils/unwrap";
@@ -47,14 +50,27 @@ export default function EngineForm({
         filename={form.values.path}
         withAsterisk
         onClick={async () => {
-          const selected = await open({
-            multiple: false,
-            filters,
-          });
-          if (!selected) return;
-          config.current = unwrap(await commands.getEngineConfig(selected as string));
-          form.setFieldValue("path", selected as string);
-          form.setFieldValue("name", config.current.name);
+          try {
+            const selected = await open({
+              multiple: false,
+              filters,
+            });
+            if (!selected || typeof selected !== "string") return;
+            let localPath = selected;
+            if (selected.startsWith("content://") || selected.startsWith("file://")) {
+              const enginesDir = await getEnginesDir();
+              localPath = await importLocalFileToDir(selected, enginesDir, undefined, true);
+            }
+            config.current = unwrap(await commands.getEngineConfig(localPath));
+            form.setFieldValue("path", localPath);
+            form.setFieldValue("name", config.current.name);
+          } catch (e) {
+            notifications.show({
+              title: "引擎导入失败",
+              message: e instanceof Error ? e.message : String(e),
+              color: "red",
+            });
+          }
         }}
       />
 

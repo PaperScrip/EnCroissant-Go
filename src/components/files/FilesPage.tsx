@@ -276,7 +276,7 @@ function FilesPage() {
       </Group>
 
       <Group grow flex={1} style={{ overflow: "hidden" }} px="md" pb="md">
-        <Paper withBorder style={{ borderWidth: 2 }} h="100%">
+        <Paper withBorder style={{ borderWidth: 2, minWidth: 0, overflow: "hidden" }} h="100%">
           <Stack ref={dropzoneRef} gap={0} h="100%" style={{ overflow: "hidden" }}>
             <Group p="xs" gap="xs">
               <Input
@@ -328,13 +328,13 @@ function FilesPage() {
                       const dest = await importLocalFileToDir(picked, targetDir);
                       await mutate();
                       notifications.show({
-                        title: "File imported",
-                        message: `Saved to ${dest}`,
+                        title: "文件导入成功",
+                        message: `已保存到 ${dest}`,
                         color: "green",
                       });
                     } catch (e) {
                       notifications.show({
-                        title: "Import failed",
+                        title: "文件导入失败",
                         message: e instanceof Error ? e.message : String(e),
                         color: "red",
                       });
@@ -398,7 +398,7 @@ function FilesPage() {
               onConfirm={handleConfirmDelete}
             />
             {selected.type === "file" ? (
-              <Paper withBorder style={{ borderWidth: 2 }} pt="md" h="100%">
+              <Paper withBorder style={{ borderWidth: 2, minWidth: 0, overflow: "hidden" }} pt="md" h="100%">
                 <FileCard
                   selected={selected}
                   games={games}
@@ -407,7 +407,7 @@ function FilesPage() {
                 />
               </Paper>
             ) : (
-              <Paper withBorder style={{ borderWidth: 2 }} p="md" h="100%">
+              <Paper withBorder style={{ borderWidth: 2, minWidth: 0, overflow: "hidden" }} p="md" h="100%">
                 <Center h="100%">
                   <Stack align="center" gap="xs">
                     <ThemeIcon size={80} radius="100%" variant="light" color="gray">

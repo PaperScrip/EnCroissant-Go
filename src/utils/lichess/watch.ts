@@ -29,6 +29,8 @@ export interface WatchUiState {
   saved: "saved" | "exists" | "failed" | null;
   plies: number;
   liveSans?: string[];
+  whiteClockSec?: number;
+  blackClockSec?: number;
 }
 
 export const watchStatesAtom = atom<Record<string, WatchUiState>>({});
@@ -38,7 +40,9 @@ const STORAGE_KEY = "ec-lichess-watch-tabs";
 export interface WatchTabInfo {
   gameId: string;
   orientation?: "white" | "black";
-  kind?: "game" | "broadcast";
+  kind?: "game" | "broadcast" | "chesscom";
+  chessComType?: "live" | "daily";
+  followedUsername?: string;
   broadcastRoundId?: string;
   broadcastGameId?: string;
   whiteName?: string;
@@ -243,6 +247,8 @@ export class WatchSession {
   private update: (patch: Partial<WatchUiState>) => void;
   private setTabName: (name: string) => void;
   private orientation?: "white" | "black";
+  private followedUsername?: string;
+  private orientationAutoSet = false;
   private kind: "game" | "broadcast";
   private broadcastRoundId?: string;
   private broadcastGameId?: string;
@@ -272,6 +278,7 @@ export class WatchSession {
     tabId: string;
     gameId: string;
     orientation?: "white" | "black";
+    followedUsername?: string;
     kind?: "game" | "broadcast";
     broadcastRoundId?: string;
     broadcastGameId?: string;
@@ -286,6 +293,7 @@ export class WatchSession {
     this.tabId = opts.tabId;
     this.gameId = opts.gameId;
     this.orientation = opts.orientation;
+    this.followedUsername = opts.followedUsername;
     this.kind = opts.kind ?? "game";
     this.broadcastRoundId = opts.broadcastRoundId;
     this.broadcastGameId = opts.broadcastGameId;
@@ -444,20 +452,38 @@ export class WatchSession {
         black_elo: headers.BlackElo ? Number(headers.BlackElo) || null : h.black_elo,
         event: headers.Event || this.eventHint || h.event,
         round: headers.Round || h.round,
+      date: headers.Date || headers.UTCDate || h.date,
         site: gameUrl || `https://lichess.org/broadcast/-/-/${this.broadcastRoundId}`,
       });
       this.setTabName(`转播 ${white || this.whiteHint || "?"} vs ${black || this.blackHint || "?"}`);
 
-      // Strip headers, comments {..}, variations (..), NAGs $n, move numbers, results
-      const movetext = text
+      // Extract SAN tokens along with optional [%clk H:MM:SS] comments before stripping other comments
+      const bodyOnly = text
         .replace(/^\[[^\]]*\]\s*$/gm, " ")
-        .replace(/\{[^}]*\}/g, " ")
-        .replace(/\([^)]*\)/g, " ")
-        .replace(/\$\d+/g, " ")
-        .replace(/\b\d+\.(?:\.\.)?/g, " ")
-        .replace(/\b(1-0|0-1|1\/2-1\/2|\*)\b/g, " ")
-        .trim();
-      const tokens = movetext ? movetext.split(/\s+/).filter(Boolean) : [];
+        .replace(/\([^)]*\)/g, " ");
+      const clkRe = /\[%clk\s+(?:(\d+):)?(\d+):(\d+(?:\.\d+)?)\]/i;
+      const rawItems: { san: string; clkSec?: number }[] = [];
+      const tokenOrCommentRe = /\{[^}]*\}|[^\s{}]+/g;
+      let tm: RegExpExecArray | null;
+      while ((tm = tokenOrCommentRe.exec(bodyOnly)) !== null) {
+        const part = tm[0];
+        if (part.startsWith("{")) {
+          const cm = clkRe.exec(part);
+          if (cm && rawItems.length > 0) {
+            const hrs = cm[1] ? Number.parseInt(cm[1], 10) : 0;
+            const mins = Number.parseInt(cm[2], 10);
+            const secs = Number.parseFloat(cm[3]);
+            if (Number.isFinite(hrs) && Number.isFinite(mins) && Number.isFinite(secs)) {
+              rawItems[rawItems.length - 1].clkSec = hrs * 3600 + mins * 60 + secs;
+            }
+          }
+          continue;
+        }
+        if (/^\$\d+$/.test(part) || /^\d+\.(?:\.\.)?$/.test(part) || /^(1-0|0-1|1\/2-1\/2|\*)$/.test(part)) {
+          continue;
+        }
+        rawItems.push({ san: part });
+      }
       const startFen = headers.FEN || this.store.getState().root.fen;
       const [pos] = positionFromFen(startFen);
       if (!pos) return;
@@ -465,12 +491,27 @@ export class WatchSession {
         this.store.getState().setFen(headers.FEN);
       }
       this.replayPly = 0;
-      for (const tok of tokens) {
-        const mv = parseSan(pos, tok);
+      let lastWc: number | undefined;
+      let lastBc: number | undefined;
+      for (const item of rawItems) {
+        const moverIsWhite = pos.turn === "white";
+        const mv = parseSan(pos, item.san);
         if (!mv) break;
         const uci = makeUci(mv);
         pos.play(mv);
-        this.applyPosition({ fen: "", lm: uci });
+        if (item.clkSec !== undefined) {
+          if (moverIsWhite) lastWc = item.clkSec;
+          else lastBc = item.clkSec;
+        }
+        this.applyPosition({
+          fen: "",
+          lm: uci,
+          wc: moverIsWhite ? item.clkSec : lastWc,
+          bc: moverIsWhite ? lastBc : item.clkSec,
+        });
+      }
+      if (lastWc !== undefined || lastBc !== undefined) {
+        this.update({ whiteClockSec: lastWc, blackClockSec: lastBc });
       }
       const res = headers.Result;
       if (res === "1-0" || res === "0-1" || res === "1/2-1/2") {
@@ -623,8 +664,20 @@ export class WatchSession {
     const state = this.store.getState();
     const h = state.headers;
     const variant = (msg.variant as { name?: string } | undefined)?.name;
+    let autoOrientation = h.orientation;
+    if (!this.orientation && this.followedUsername && !this.orientationAutoSet) {
+      const target = this.followedUsername.toLowerCase();
+      if (black.toLowerCase() === target) {
+        autoOrientation = "black";
+        this.orientationAutoSet = true;
+      } else if (white.toLowerCase() === target) {
+        autoOrientation = "white";
+        this.orientationAutoSet = true;
+      }
+    }
     const next: GameHeaders = {
       ...h,
+      orientation: autoOrientation,
       white,
       black,
       white_elo: players.white?.rating ?? null,
@@ -677,7 +730,12 @@ export class WatchSession {
     if (san === "--") return;
     pos.play(move);
     const clockSec = moverIsWhite ? msg.wc : msg.bc;
-    const clockMs = clockSec !== undefined ? Math.round(clockSec * 1000) : undefined;
+    if (msg.wc !== undefined || msg.bc !== undefined) {
+      this.update({
+        ...(msg.wc !== undefined ? { whiteClockSec: msg.wc } : {}),
+        ...(msg.bc !== undefined ? { blackClockSec: msg.bc } : {}),
+      });
+    }
 
     this.programmatic = true;
     // Child index mapping at the old live end: old index -> new index (-1 = removed).
@@ -696,14 +754,14 @@ export class WatchSession {
           move,
           san,
           halfMoves: parent.halfMoves + 1,
-          clock: clockMs,
+          clock: clockSec,
         });
         parent.children.unshift(target);
       } else {
         // The spectator already played this move as a branch: it is the actual
         // move, so promote it (with its own sub-branches) to the main line.
         target = parent.children[i];
-        if (clockMs !== undefined) target.clock = clockMs / 1000;
+        if (clockSec !== undefined) target.clock = clockSec;
         if (i !== 0) {
           parent.children.splice(i, 1);
           parent.children.unshift(target);

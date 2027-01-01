@@ -31,6 +31,11 @@ function GameInfo({
   const disabled = store === EMPTY_STORE;
   const setHeaders = useStore(store, (s) => s.setHeaders);
   const [player, setPlayer] = useState<"white" | "black" | null>(null);
+  const [expandedEvent, setExpandedEvent] = useState(false);
+  const [editingEvent, setEditingEvent] = useState(false);
+  const [expandedSite, setExpandedSite] = useState(false);
+  const [editingSite, setEditingSite] = useState(false);
+
   const event = detail(headers.event);
   const site = detail(headers.site);
   const roundValue = detail(headers.round?.trim());
@@ -44,32 +49,52 @@ function GameInfo({
       ? "Chess.com"
       : undefined;
 
-  const eventField = disabled ? (
-    <Text size="sm" fw={500} className={classes.event}>
-      {event}
-    </Text>
-  ) : (
-    <textarea
-      rows={1}
-      className={cx(classes.input, classes.event)}
-      value={event}
-      placeholder={simplified ? "Enter Opening Title" : "Unknown Event"}
-      onKeyDown={(e) => {
-        if (e.key === "Enter") {
-          e.preventDefault();
-          e.currentTarget.blur();
-        }
-      }}
-      onChange={(e) => {
-        setHeaders({ ...headers, event: e.currentTarget.value });
-        changeTitle?.(e.currentTarget.value);
-      }}
-    />
-  );
+  const eventField =
+    disabled || !editingEvent ? (
+      <Text
+        size="sm"
+        fw={600}
+        className={cx(
+          classes.eventText,
+          expandedEvent ? classes.eventExpanded : classes.eventCollapsed,
+        )}
+        title={event || undefined}
+        data-testid="game-info-event"
+        onClick={() => {
+          if (disabled) {
+            setExpandedEvent((v) => !v);
+          } else if (!expandedEvent && event.length > 26) {
+            setExpandedEvent(true);
+          } else {
+            setEditingEvent(true);
+          }
+        }}
+      >
+        {event || (simplified ? "Enter Opening Title" : "Unknown Event")}
+      </Text>
+    ) : (
+      <input
+        autoFocus
+        className={cx(classes.input, classes.event)}
+        value={event}
+        placeholder={simplified ? "Enter Opening Title" : "Unknown Event"}
+        onBlur={() => setEditingEvent(false)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === "Escape") {
+            e.preventDefault();
+            e.currentTarget.blur();
+          }
+        }}
+        onChange={(e) => {
+          setHeaders({ ...headers, event: e.currentTarget.value });
+          changeTitle?.(e.currentTarget.value);
+        }}
+      />
+    );
 
   const roundField = round && (
     <span className={classes.round}>
-      <span>Round</span>
+      <span>R</span>
       {disabled ? (
         <span>{round}</span>
       ) : (
@@ -86,7 +111,7 @@ function GameInfo({
   if (simplified) {
     return (
       <Box className={classes.header}>
-        <Group gap="xs">
+        <Group gap="xs" wrap="nowrap">
           {eventField}
           {round && roundField}
         </Group>
@@ -115,7 +140,7 @@ function GameInfo({
   }
 
   return (
-    <Box className={cx(classes.header, classes.gameHeader)}>
+    <Box className={cx(classes.header, classes.gameHeader)} data-testid="game-info">
       {player && (
         <FideInfo
           opened
@@ -123,6 +148,90 @@ function GameInfo({
           name={headers[player]}
         />
       )}
+
+      {(!disabled || event || site || date || round) && (
+        <div className={classes.details}>
+          <div className={classes.eventRow}>
+            {(!disabled || event) && eventField}
+            {roundField}
+          </div>
+          <div className={classes.metadata}>
+            {disabled ? (
+              site &&
+              (siteName ? (
+                <a href={site} target="_blank" rel="noreferrer">
+                  {siteName}
+                </a>
+              ) : (
+                <span
+                  className={cx(
+                    classes.siteText,
+                    expandedSite ? classes.eventExpanded : classes.eventCollapsed,
+                  )}
+                  onClick={() => setExpandedSite((v) => !v)}
+                  title={site}
+                >
+                  {site}
+                </span>
+              ))
+            ) : !editingSite ? (
+              <span
+                className={cx(
+                  classes.siteText,
+                  expandedSite ? classes.eventExpanded : classes.eventCollapsed,
+                )}
+                data-testid="game-info-site"
+                title={site || undefined}
+                onClick={() => {
+                  if (!expandedSite && site.length > 28) {
+                    setExpandedSite(true);
+                  } else {
+                    setEditingSite(true);
+                  }
+                }}
+              >
+                {site || "Unknown Site"}
+              </span>
+            ) : (
+              <input
+                autoFocus
+                className={cx(classes.input, classes.site)}
+                value={site}
+                placeholder="Unknown Site"
+                onBlur={() => setEditingSite(false)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === "Escape") {
+                    e.preventDefault();
+                    e.currentTarget.blur();
+                  }
+                }}
+                onChange={(e) => setHeaders({ ...headers, site: e.currentTarget.value })}
+              />
+            )}
+            {disabled ? (
+              date && <span style={{ flexShrink: 0 }}>{date}</span>
+            ) : (
+              <DateInput
+                w="5.5rem"
+                size="xs"
+                variant="unstyled"
+                valueFormat="YYYY.MM.DD"
+                placeholder="????.??.??"
+                value={parsedDate}
+                allowDeselect
+                style={{ flexShrink: 0 }}
+                onChange={(value) =>
+                  setHeaders({
+                    ...headers,
+                    date: value ? dayjs(value).format("YYYY.MM.DD") : undefined,
+                  })
+                }
+              />
+            )}
+          </div>
+        </div>
+      )}
+
       <div className={classes.matchup}>
         {(["white", "black"] as const).map((color) => {
           const label = color === "white" ? t("Fen.White") : t("Fen.Black");
@@ -133,7 +242,11 @@ function GameInfo({
                 {label}
               </UnstyledButton>
               {disabled ? (
-                <UnstyledButton className={classes.name} onClick={() => setPlayer(color)}>
+                <UnstyledButton
+                  className={classes.name}
+                  title={detail(headers[color]) || t("Common.Unknown")}
+                  onClick={() => setPlayer(color)}
+                >
                   {detail(headers[color]) || t("Common.Unknown")}
                 </UnstyledButton>
               ) : (
@@ -141,6 +254,7 @@ function GameInfo({
                   className={cx(classes.input, classes.name)}
                   placeholder={t("Common.Unknown")}
                   value={headers[color]}
+                  title={headers[color]}
                   onChange={(e) => setHeaders({ ...headers, [color]: e.currentTarget.value })}
                 />
               )}
@@ -178,7 +292,7 @@ function GameInfo({
           ) : (
             <Select
               size="xs"
-              w="4rem"
+              w="3.6rem"
               comboboxProps={{ width: 128, position: "bottom", offset: 4 }}
               checkIconPosition="right"
               allowDeselect={false}
@@ -201,52 +315,6 @@ function GameInfo({
           )}
         </div>
       </div>
-      {(!disabled || event || site || date || round) && (
-        <div className={classes.details}>
-          <div className={classes.eventRow}>
-            {(!disabled || event) && eventField}
-            {roundField}
-          </div>
-          <div className={classes.metadata}>
-            {disabled ? (
-              site &&
-              (siteName ? (
-                <a href={site} target="_blank" rel="noreferrer">
-                  {siteName}
-                </a>
-              ) : (
-                <span>{site}</span>
-              ))
-            ) : (
-              <input
-                className={cx(classes.input, classes.site)}
-                value={site}
-                placeholder="Unknown Site"
-                onChange={(e) => setHeaders({ ...headers, site: e.currentTarget.value })}
-              />
-            )}
-            {disabled ? (
-              date && <span>{date}</span>
-            ) : (
-              <DateInput
-                w="6rem"
-                size="xs"
-                variant="unstyled"
-                valueFormat="YYYY.MM.DD"
-                placeholder="????.??.??"
-                value={parsedDate}
-                allowDeselect
-                onChange={(value) =>
-                  setHeaders({
-                    ...headers,
-                    date: value ? dayjs(value).format("YYYY.MM.DD") : undefined,
-                  })
-                }
-              />
-            )}
-          </div>
-        </div>
-      )}
     </Box>
   );
 }

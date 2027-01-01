@@ -1,5 +1,5 @@
 import { atom, useAtomValue, useStore as useJotaiStore } from "jotai";
-import { useContext, useEffect, useMemo, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useState } from "react";
 import {
   enginesAtom,
   tabEngineSettingsFamily,
@@ -26,6 +26,7 @@ import {
 } from "@/utils/lichess/watchAnnotate";
 import type { TreeNode } from "@/utils/treeReducer";
 import { TreeStateContext } from "../common/TreeStateContext";
+import { ChessComWatchSession } from "@/utils/chess.com/watch";
 import { type QuickReportRequest, WatchQuickReportModal } from "./WatchQuickReportModal";
 
 function mainLineLen(root: TreeNode, tabId: string): number {
@@ -92,6 +93,7 @@ export function LichessWatchController({ tabId }: { tabId: string }) {
   const jotai = useJotaiStore();
   const [annotator, setAnnotator] = useState<WatchAnnotator | null>(null);
   const [quickReportReq, setQuickReportReq] = useState<QuickReportRequest | null>(null);
+  const handleQuickReportDone = useCallback(() => setQuickReportReq(null), []);
 
   const [regTick, setRegTick] = useState(0);
   useEffect(() => {
@@ -135,28 +137,43 @@ export function LichessWatchController({ tabId }: { tabId: string }) {
       }
     });
 
-    const session = new WatchSession({
-      tabId,
-      gameId: info.gameId,
-      orientation: info.orientation,
-      kind: info.kind,
-      broadcastRoundId: info.broadcastRoundId,
-      broadcastGameId: info.broadcastGameId,
-      whiteName: info.whiteName,
-      blackName: info.blackName,
-      eventName: info.eventName,
-      onInitialMoves: (initialFen, uciMoves) => {
-        setQuickReportReq({ initialFen, uciMoves });
-      },
-      store,
-      update,
-      setTabName: (name) => {
-        jotai.set(tabsAtom, (prev) =>
-          prev.map((t) => (t.value === tabId && t.name !== name ? { ...t, name } : t)),
-        );
-      },
-    });
-    setWatchSession(tabId, session);
+    const setTabName = (name: string) => {
+      jotai.set(tabsAtom, (prev) =>
+        prev.map((t) => (t.value === tabId && t.name !== name ? { ...t, name } : t)),
+      );
+    };
+    const onInitialMoves = (initialFen: string, uciMoves: string[]) => {
+      setQuickReportReq({ initialFen, uciMoves });
+    };
+
+    const session =
+      info.kind === "chesscom"
+        ? new ChessComWatchSession({
+            tabId,
+            gameType: info.chessComType ?? "live",
+            gameId: info.gameId,
+            onInitialMoves,
+            store,
+            update,
+            setTabName,
+          })
+        : new WatchSession({
+            tabId,
+            gameId: info.gameId,
+            orientation: info.orientation,
+            followedUsername: info.followedUsername,
+            kind: info.kind,
+            broadcastRoundId: info.broadcastRoundId,
+            broadcastGameId: info.broadcastGameId,
+            whiteName: info.whiteName,
+            blackName: info.blackName,
+            eventName: info.eventName,
+            onInitialMoves,
+            store,
+            update,
+            setTabName,
+          });
+    setWatchSession(tabId, session as unknown as WatchSession);
     session.start();
     return () => {
       unsubTree();
@@ -175,7 +192,7 @@ export function LichessWatchController({ tabId }: { tabId: string }) {
         tabId={tabId}
         store={store}
         request={quickReportReq}
-        onDone={() => setQuickReportReq(null)}
+        onDone={handleQuickReportDone}
       />
     </>
   );

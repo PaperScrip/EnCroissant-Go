@@ -955,7 +955,7 @@ function NeuralNetworkWeightsCard({
       });
     } catch (e) {
       notifications.show({
-        title: "Import failed",
+        title: "权重导入失败",
         message: e instanceof Error ? e.message : String(e),
         color: "red",
       });

@@ -7,7 +7,9 @@ import {
   IconChevronRight,
   IconChevronsLeft,
   IconChevronsRight,
+  IconGauge,
   IconSwitchVertical,
+  IconTargetArrow,
 } from "@tabler/icons-react";
 import {
   makeSquare,
@@ -67,7 +69,16 @@ import { arrowColors } from "../panels/analysis/BestMoves";
 import AnnotationHint from "./AnnotationHint";
 import { WatchPauseButton } from "../watch/WatchPauseButton";
 import { getWatchSession } from "@/utils/lichess/watch";
-import { activeTabAtom, watchRecArrowColorAtom, watchRecArrowOpacityAtom } from "@/state/atoms";
+import {
+  activeTabAtom,
+  currentPlaySelfAssistAtom,
+  currentThreatAtom,
+  watchRecArrowColorAtom,
+  watchRecArrowOpacityAtom,
+  watchStatesAtom,
+} from "@/state/atoms";
+import { getClockInfo } from "@/utils/clock";
+import { getWatchTab } from "@/utils/lichess/watch";
 import { BoardBar } from "./BoardBar";
 import Clock from "./Clock";
 import EvalBar from "./EvalBar";
@@ -75,9 +86,52 @@ import { useTouchDraw } from "./useTouchDraw";
 import MoveInput from "./MoveInput";
 import PromotionModal from "./PromotionModal";
 
-function AndroidBoardNav() {
+function NavClockBadge({
+  seconds,
+  color,
+  active,
+  edge,
+}: {
+  seconds: number;
+  color: "white" | "black";
+  active: boolean;
+  edge: "top" | "bottom";
+}) {
+  const s = Math.max(0, Math.floor(seconds));
+  const mins = Math.floor(s / 60);
+  const secs = s % 60;
+  return (
+    <div
+      className={`nav-clock-badge nav-clock-${color} ${active ? "nav-clock-active" : ""}`}
+      data-testid={`nav-clock-${edge}`}
+      data-clock-color={color}
+      aria-label={`${color === "white" ? "白方" : "黑方"}剩余时间 ${mins}分${secs}秒`}
+    >
+      <span className="nav-clock-min">{String(mins).padStart(2, "0")}</span>
+      <span className="nav-clock-sec">{String(secs).padStart(2, "0")}</span>
+    </div>
+  );
+}
+
+function AndroidBoardNav({
+  orientation,
+  turn,
+  whiteClockSec,
+  blackClockSec,
+  isPlayMode,
+}: {
+  orientation: "white" | "black";
+  turn: "white" | "black";
+  whiteClockSec?: number;
+  blackClockSec?: number;
+  isPlayMode: boolean;
+}) {
   const store = useContext(TreeStateContext)!;
   const activeTab = useAtomValue(activeTabAtom);
+  const [threat, setThreat] = useAtom(currentThreatAtom);
+  const [playSelfAssist, setPlaySelfAssist] = useAtom(currentPlaySelfAssistAtom);
+  const isWatchTab = Boolean(activeTab && getWatchTab(activeTab));
+
   const next = useStore(store, (s) => s.goToNext);
   const previous = useStore(store, (s) => s.goToPrevious);
   const start = useStore(store, (s) => s.goToStart);
@@ -99,31 +153,74 @@ function AndroidBoardNav() {
       orientation: cur === "black" ? "white" : "black",
     });
   };
+
+  const topColor: "white" | "black" = orientation === "white" ? "black" : "white";
+  const bottomColor: "white" | "black" = orientation;
+  const topSec = topColor === "white" ? whiteClockSec : blackClockSec;
+  const bottomSec = bottomColor === "white" ? whiteClockSec : blackClockSec;
+  const showClocks = topSec !== undefined || bottomSec !== undefined;
+
   return (
-    <div className="android-board-nav">
-      <ActionIcon variant="default" size="lg" onClick={start} aria-label="First move">
-        <IconChevronsLeft />
-      </ActionIcon>
-      <ActionIcon variant="default" size="lg" onClick={previous} aria-label="Previous move">
-        <IconChevronLeft />
-      </ActionIcon>
-      <ActionIcon variant="default" size="lg" onClick={next} aria-label="Next move">
-        <IconChevronRight />
-      </ActionIcon>
-      <ActionIcon variant="default" size="lg" onClick={handleEnd} aria-label="Last move">
-        <IconChevronsRight />
-      </ActionIcon>
-      <WatchPauseButton />
-      <ActionIcon
-        variant="default"
-        size="lg"
-        onClick={handleFlip}
-        aria-label="翻转棋盘"
-        title="翻转棋盘"
-        className="flip-board-nav-btn"
-      >
-        <IconSwitchVertical />
-      </ActionIcon>
+    <div className="android-board-nav" data-testid="android-board-nav">
+      {showClocks && topSec !== undefined && (
+        <NavClockBadge seconds={topSec} color={topColor} active={turn === topColor} edge="top" />
+      )}
+      <div className="android-board-nav-buttons">
+        <ActionIcon variant="default" size="lg" onClick={start} aria-label="First move">
+          <IconChevronsLeft />
+        </ActionIcon>
+        <ActionIcon variant="default" size="lg" onClick={previous} aria-label="Previous move">
+          <IconChevronLeft />
+        </ActionIcon>
+        <ActionIcon variant="default" size="lg" onClick={next} aria-label="Next move">
+          <IconChevronRight />
+        </ActionIcon>
+        <ActionIcon variant="default" size="lg" onClick={handleEnd} aria-label="Last move">
+          <IconChevronsRight />
+        </ActionIcon>
+        <WatchPauseButton />
+        {isWatchTab && (
+          <ActionIcon
+            variant={threat ? "filled" : "default"}
+            color={threat ? "red" : undefined}
+            size="lg"
+            onClick={() => setThreat(!threat)}
+            aria-label="威胁箭头"
+            title="威胁箭头（显示对手威胁）"
+            data-testid="watch-threat-toggle"
+            data-active={threat ? "true" : "false"}
+          >
+            <IconTargetArrow />
+          </ActionIcon>
+        )}
+        {isPlayMode && (
+          <ActionIcon
+            variant={playSelfAssist ? "filled" : "default"}
+            color={playSelfAssist ? "blue" : undefined}
+            size="lg"
+            onClick={() => setPlaySelfAssist(!playSelfAssist)}
+            aria-label="己方实时评价"
+            title="己方实时评价（仅显示己方着法评价与评估条）"
+            data-testid="play-self-assist-toggle"
+            data-active={playSelfAssist ? "true" : "false"}
+          >
+            <IconGauge />
+          </ActionIcon>
+        )}
+        <ActionIcon
+          variant="default"
+          size="lg"
+          onClick={handleFlip}
+          aria-label="翻转棋盘"
+          title="翻转棋盘"
+          className="flip-board-nav-btn"
+        >
+          <IconSwitchVertical />
+        </ActionIcon>
+      </div>
+      {showClocks && bottomSec !== undefined && (
+        <NavClockBadge seconds={bottomSec} color={bottomColor} active={turn === bottomColor} edge="bottom" />
+      )}
     </div>
   );
 }
@@ -229,6 +326,11 @@ function Board({
   const currentTab = useAtomValue(currentTabAtom);
   const tabFile = getTabFile(currentTab);
   const [evalOpen, setEvalOpen] = useAtom(currentEvalOpenAtom);
+  const playSelfAssist = useAtomValue(currentPlaySelfAssistAtom);
+  const threat = useAtomValue(currentThreatAtom);
+  const activeTab = useAtomValue(activeTabAtom);
+  const watchStates = useAtomValue(watchStatesAtom);
+  const isPlayMode = currentTab?.type === "play";
 
   const [deck, setDeck] = useAtom(
     deckAtomFamily({
@@ -304,7 +406,7 @@ function Board({
   }
 
   let shapes: DrawShape[] = [];
-  if (showArrows && evalOpen && arrows.size > 0 && pos) {
+  if (!isPlayMode && (showArrows || threat) && (evalOpen || currentTab?.type === "analysis") && arrows.size > 0 && pos) {
     const entries = Array.from(arrows.entries()).sort((a, b) => a[0] - b[0]);
     for (const [i, moves] of entries) {
       if (i < 4) {
@@ -394,12 +496,32 @@ function Board({
     shapes = shapes.concat([touchPreview]);
   }
 
+  const position = useStore(store, (s) => s.position);
+  const watchClockState = activeTab ? watchStates[activeTab] : undefined;
+  const clockInfo = getClockInfo({
+    headers,
+    root,
+    currentClock: currentNode.clock,
+    position,
+    pos,
+    whiteTime,
+    blackTime,
+  });
+  const navWhiteClockSec =
+    whiteTime !== undefined
+      ? whiteTime / 1000
+      : watchClockState?.whiteClockSec ?? clockInfo.white.value;
+  const navBlackClockSec =
+    blackTime !== undefined
+      ? blackTime / 1000
+      : watchClockState?.blackClockSec ?? clockInfo.black.value;
   const hasClock =
-    whiteTime !== undefined ||
-    blackTime !== undefined ||
-    !!headers.time_control ||
-    !!headers.white_time_control ||
-    !!headers.black_time_control;
+    !isPlayMode &&
+    (whiteTime !== undefined ||
+      blackTime !== undefined ||
+      !!headers.time_control ||
+      !!headers.white_time_control ||
+      !!headers.black_time_control);
 
   const practiceLock = !!practicing && !deck.positions.find((c) => c.fen === currentNode.fen);
 
@@ -541,6 +663,7 @@ function Board({
                 : undefined,
           }}
         >
+          {!isPlayMode && (
           <BoardBar
             className="board-player-bar"
             name={topPlayer}
@@ -568,6 +691,7 @@ function Board({
               />
             )}
           </BoardBar>
+          )}
           <Group
             style={{
               position: "relative",
@@ -577,7 +701,13 @@ function Board({
             }}
             gap="sm"
           >
-            <AndroidBoardNav />
+            <AndroidBoardNav
+              orientation={orientation}
+              turn={turn}
+              whiteClockSec={navWhiteClockSec}
+              blackClockSec={navBlackClockSec}
+              isPlayMode={isPlayMode}
+            />
             <Box
               className="board-eval-slot"
               h="100%"
@@ -585,7 +715,7 @@ function Board({
                 width: 25,
               }}
             >
-              {!evalOpen && currentTab?.type !== "analysis" && (
+              {!isPlayMode && !evalOpen && currentTab?.type !== "analysis" && (
                 <Center h="100%" w="100%">
                   <ActionIcon
                     size="1rem"
@@ -599,7 +729,7 @@ function Board({
                   </ActionIcon>
                 </Center>
               )}
-              {(evalOpen || currentTab?.type === "analysis") && (
+              {(isPlayMode ? playSelfAssist : evalOpen || currentTab?.type === "analysis") && (
                 <EvalBar score={currentNode.score || null} orientation={orientation} />
               )}
             </Box>
@@ -627,14 +757,14 @@ function Board({
                 }
               }}
             >
-              {currentNode.watchRec && (
+              {!isPlayMode && currentNode.watchRec && (
                 <WatchRecArrowLayer
                   rec={currentNode.watchRec}
                   orientation={orientation}
                   rect={annotationRect}
                 />
               )}
-              {showComments &&
+              {(isPlayMode ? playSelfAssist : showComments) &&
                 currentNode.annotations.length > 0 &&
                 currentNode.move &&
                 square !== undefined && (
@@ -775,6 +905,7 @@ function Board({
               />
             </Box>
           </Group>
+          {!isPlayMode && (
           <BoardBar
             className="board-player-bar"
             name={bottomPlayer}
@@ -801,6 +932,7 @@ function Board({
               <Clock color={orientation} turn={turn} whiteTime={whiteTime} blackTime={blackTime} />
             )}
           </BoardBar>
+          )}
         </Box>
       </Box>
       <FideInfo opened={whiteFideOpen} setOpened={setWhiteFideOpen} name={headers.white} />

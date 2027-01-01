@@ -591,35 +591,23 @@ export function deriveFilenameFromUrl(url: string, fallbackName: string): string
 }
 
 /**
- * Copies a user-picked local file (including Android content:// URIs) into a target directory.
+ * Streams a user-picked local file (including Android content:// URIs) into a target directory
+ * via Rust so large files (e.g. .duckdb puzzle DBs, .pb.gz weights) never load into JS RAM.
  */
 export async function importLocalFileToDir(
   sourcePath: string,
   targetDir: string,
   targetFileName?: string,
+  executable = false,
 ): Promise<string> {
-  if (!(await exists(targetDir))) {
-    await mkdir(targetDir, { recursive: true });
+  const res = await commands.importLocalFileToDir(
+    sourcePath,
+    targetDir,
+    targetFileName?.trim() || null,
+    executable ? true : null,
+  );
+  if (res.status === "error") {
+    throw new Error(typeof res.error === "string" ? res.error : String(res.error));
   }
-
-  let fileName = targetFileName?.trim();
-  if (!fileName) {
-    const decoded = decodeURIComponent(sourcePath);
-    const parts = decoded.split(/[\\/:]/).filter(Boolean);
-    fileName = parts[parts.length - 1] || `imported-${Date.now()}`;
-  }
-
-  const destPath = await resolve(targetDir, fileName);
-  if (sourcePath === destPath) {
-    return destPath;
-  }
-
-  try {
-    const bytes = await readFile(sourcePath);
-    await writeFile(destPath, bytes);
-  } catch {
-    await copyFile(sourcePath, destPath);
-  }
-
-  return destPath;
+  return res.data;
 }

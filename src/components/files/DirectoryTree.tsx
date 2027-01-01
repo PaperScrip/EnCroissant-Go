@@ -5,6 +5,7 @@ import {
   IconEye,
   IconFolder,
   IconFolderOpen,
+  IconGripVertical,
   IconTarget,
   IconTrash,
 } from "@tabler/icons-react";
@@ -408,6 +409,7 @@ function DirectoryNode({
     <>
       <Draggable
         position={{ x: 0, y: 0 }}
+        handle=".file-drag-handle"
         onStart={onDragStart}
         onDrag={onDragMove}
         onStop={onDragStop}
@@ -438,10 +440,6 @@ function DirectoryNode({
               setSelectedFile(node);
             } else {
               setSelectedFile(node);
-            }
-          }}
-          onDoubleClick={() => {
-            if (node.type === "file") {
               void handleOpenFile(node);
             }
           }}
@@ -502,6 +500,23 @@ function DirectoryNode({
             <FileIcon type={node.metadata.type} className={classes.typeIcon} />
           )}
           <span className={classes.label}>{node.name}</span>
+          <span
+            className="file-drag-handle"
+            title="按住拖动"
+            aria-label="拖动文件"
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              padding: "4px 4px",
+              opacity: 0.45,
+              cursor: "grab",
+              touchAction: "none",
+              flexShrink: 0,
+            }}
+          >
+            <IconGripVertical size={15} />
+          </span>
           {node.type === "file" && node.metadata.type === "repertoire" && (
             <div className={classes.badge}>
               <DuePositions file={node.path} />
@@ -525,8 +540,18 @@ function DirectoryNode({
               e.stopPropagation();
               showContextMenu([
                 {
+                  key: "preview-file",
+                  icon: <IconEye size={16} />,
+                  title: "预览详情",
+                  disabled: node.type === "directory",
+                  onClick: () => {
+                    setSelectedFile(node);
+                  },
+                },
+                {
                   key: "open-file",
                   icon: <IconEye size={16} />,
+                  title: "打开",
                   disabled: node.type === "directory",
                   onClick: () => {
                     if (node.type === "directory") return;

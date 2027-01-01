@@ -19,6 +19,7 @@ import useSWRImmutable from "swr/immutable";
 import { match } from "ts-pattern";
 import type { Dirs } from "@/App";
 import AboutModal from "@/components/About";
+import { FollowedPlayerNotifier } from "@/components/watch/FollowedPlayerNotifier";
 import { SideBar } from "@/components/Sidebar";
 import TopBar from "@/components/TopBar";
 import {
@@ -445,6 +446,7 @@ function RootLayout() {
         },
       }}
     >
+      <FollowedPlayerNotifier />
       <AboutModal opened={opened} setOpened={setOpened} />
       {showTopBar && (
         <AppShell.Header>

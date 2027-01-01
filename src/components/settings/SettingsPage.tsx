@@ -1,7 +1,7 @@
 import {
   ActionIcon,
   Card,
-  ColorInput,
+  ColorSwatch,
   Group,
   NumberInput,
   ScrollArea,
@@ -705,15 +705,44 @@ export default function Page() {
       description: "观战时棋手着法与引擎推荐不同，标出引擎最佳着箭头的颜色（默认 #90EE90）",
       keywords: ["watch", "spectator", "arrow", "color", "观战", "箭头", "颜色"],
       render: () => (
-        <ColorInput
-          w={150}
-          size="sm"
-          format="hex"
-          value={watchArrowColor}
-          onChange={(val) => setWatchArrowColor(val || "#90EE90")}
-          swatches={["#90EE90", "#4ADE80", "#38BDF8", "#FACC15", "#FB923C", "#F472B6"]}
-          aria-label="观战推荐箭头颜色"
-        />
+        <Group gap={6} wrap="wrap" align="center" data-testid="watch-arrow-color-picker">
+          {["#90EE90", "#4ADE80", "#38BDF8", "#FACC15", "#FB923C", "#F472B6", "#A78BFA", "#F87171"].map(
+            (hex) => {
+              const active = watchArrowColor.toUpperCase() === hex.toUpperCase();
+              return (
+                <ColorSwatch
+                  key={hex}
+                  component="button"
+                  type="button"
+                  color={hex}
+                  size={24}
+                  onClick={() => setWatchArrowColor(hex)}
+                  aria-label={`选择颜色 ${hex}`}
+                  data-color-swatch={hex}
+                  data-active={active ? "true" : "false"}
+                  style={{
+                    cursor: "pointer",
+                    outline: active ? "2px solid var(--mantine-color-white)" : "none",
+                    outlineOffset: 2,
+                    transform: active ? "scale(1.1)" : undefined,
+                  }}
+                />
+              );
+            },
+          )}
+          <TextInput
+            w={92}
+            size="xs"
+            value={watchArrowColor}
+            placeholder="#90EE90"
+            aria-label="自定义十六进制颜色"
+            data-testid="watch-arrow-color-hex"
+            onChange={(e) => {
+              const val = e.currentTarget.value.trim();
+              setWatchArrowColor(val || "#90EE90");
+            }}
+          />
+        </Group>
       ),
     },
     {
@@ -829,6 +858,17 @@ export default function Page() {
       setDefaultPanelTab,
       practiceAutoDifficulty,
       setPracticeAutoDifficulty,
+      watchArrowColor,
+      setWatchArrowColor,
+      watchArrowOpacity,
+      setWatchArrowOpacity,
+      quickReportEnabled,
+      setQuickReportEnabled,
+      quickReportEngine,
+      setQuickReportEngine,
+      quickReportDepth,
+      setQuickReportDepth,
+      localEngineOptions,
     ],
   );
 

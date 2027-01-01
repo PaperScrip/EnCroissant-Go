@@ -160,6 +160,22 @@ async listDirFiles(dir: string) : Promise<Result<string[], string>> {
     else return { status: "error", error: e  as any };
 }
 },
+async importLocalFileToDir(sourcePath: string, targetDir: string, targetFileName: string | null, executable: boolean | null) : Promise<Result<string, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("import_local_file_to_dir", { sourcePath, targetDir, targetFileName, executable }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async lichessGameSummary(gameId: string) : Promise<Result<unknown, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("lichess_game_summary", { gameId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async getFileMetadata(path: string) : Promise<Result<FileMetadata, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("get_file_metadata", { path }) };

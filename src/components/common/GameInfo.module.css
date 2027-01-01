@@ -1,34 +1,113 @@
 .header {
-  padding-block: var(--mantine-spacing-xs);
+  padding-block: 4px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
 }
 
 .gameHeader {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) minmax(0, 1fr);
-  grid-template-rows: repeat(3, auto);
-  gap: 4px var(--mantine-spacing-sm);
-  align-items: center;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
 }
 
-.matchup,
 .details {
-  display: contents;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.eventRow {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.eventText {
+  min-width: 0;
+  max-width: 100%;
+  flex: 1 1 auto;
+  text-align: center;
+  font-size: var(--mantine-font-size-sm);
+  font-weight: 600;
+  line-height: 1.3;
+  cursor: pointer;
+}
+
+.eventCollapsed {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.eventExpanded {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.metadata {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--mantine-color-dimmed);
+  font-size: var(--mantine-font-size-xs);
+}
+
+.siteText {
+  min-width: 0;
+  max-width: 100%;
+  flex: 0 1 auto;
+  cursor: pointer;
+}
+
+.metadata a {
+  color: inherit;
+}
+
+.matchup {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .player {
   min-width: 0;
-  display: grid;
-  grid-template-rows: subgrid;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+}
+
+.player[data-color="white"] {
   grid-column: 1;
-  grid-row: 1 / 4;
-  justify-items: start;
-  align-items: center;
+  grid-row: 1;
 }
 
 .player[data-color="black"] {
   grid-column: 3;
-  justify-items: end;
+  grid-row: 1;
+  align-items: flex-end;
   text-align: right;
+}
+
+.result {
+  grid-column: 2;
+  grid-row: 1;
+  justify-self: center;
 }
 
 .playerLabel:hover,
@@ -38,58 +117,29 @@
 
 .playerLabel {
   color: var(--mantine-color-dimmed);
-  font-size: var(--mantine-font-size-sm);
+  font-size: 0.7rem;
   font-weight: 600;
   text-transform: uppercase;
+  line-height: 1.2;
 }
 
 .name {
+  width: 100%;
   max-width: 100%;
+  min-width: 0;
   font-size: var(--mantine-font-size-sm);
-  font-weight: 400;
-  line-height: 1.4;
-  overflow-wrap: anywhere;
+  font-weight: 500;
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .result {
-  grid-column: 2;
-  grid-row: 3;
   justify-self: center;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
-}
-
-.eventRow {
-  grid-column: 2;
-  grid-row: 1;
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  align-items: center;
-  gap: 2px var(--mantine-spacing-sm);
-  min-width: 0;
-}
-
-.event {
-  overflow-wrap: anywhere;
-}
-
-.metadata {
-  grid-column: 2;
-  grid-row: 2;
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 2px var(--mantine-spacing-sm);
-  align-items: center;
-  color: var(--mantine-color-dimmed);
-  font-size: var(--mantine-font-size-xs);
-  overflow-wrap: anywhere;
-  text-align: center;
-}
-
-.metadata a {
-  color: inherit;
+  flex-shrink: 0;
 }
 
 .input {
@@ -129,37 +179,29 @@
 .input.event {
   width: 100%;
   font-size: var(--mantine-font-size-sm);
-}
-
-.eventRow .input.event {
-  field-sizing: content;
-  width: auto;
-  max-width: 100%;
-  padding: 2px 4px;
-  line-height: 1.3;
-  resize: none;
-  overflow: hidden;
   text-align: center;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }
 
 .input.site {
-  field-sizing: content;
-  width: auto;
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .round {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   font-size: var(--mantine-font-size-xs);
   color: var(--mantine-color-dimmed);
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .roundInput {
-  field-sizing: content;
-  width: auto;
+  width: 3ch;
   min-width: 2ch;
 }
 

@@ -515,3 +515,138 @@ pub async fn list_dir_files(dir: PathBuf) -> Result<Vec<String>, Error> {
     names.sort();
     Ok(names)
 }
+
+/// Streams a user-picked local file (including Android `content://` SAF URIs) into `target_dir`
+/// without loading the whole file into WebView/JS memory. Uses a temporary file + atomic rename.
+#[tauri::command]
+#[specta::specta]
+pub async fn import_local_file_to_dir(
+    source_path: String,
+    target_dir: PathBuf,
+    target_file_name: Option<String>,
+    executable: Option<bool>,
+    app: tauri::AppHandle,
+) -> Result<String, Error> {
+    let source_trimmed = source_path.trim().to_string();
+    if source_trimmed.is_empty() {
+        return Err(Error::Message("未选择任何文件".into()));
+    }
+
+    create_dir_all(&target_dir)?;
+
+    let raw_name = target_file_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| {
+            if source_trimmed.starts_with("content://") || source_trimmed.starts_with("file://") {
+                display_name_for_uri(&source_trimmed)
+            } else {
+                Path::new(&source_trimmed)
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| display_name_for_uri(&source_trimmed))
+            }
+        });
+
+    let sanitized: String = raw_name
+        .chars()
+        .map(|c| if matches!(c, '/' | '\\' | '\0') { '_' } else { c })
+        .collect();
+    let final_name = if sanitized.is_empty() || sanitized == "." || sanitized == ".." {
+        format!(
+            "imported-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0)
+        )
+    } else {
+        sanitized
+    };
+
+    let dest = target_dir.join(&final_name);
+
+    // If source is already the destination POSIX path, just apply executable bit if requested.
+    if !source_trimmed.starts_with("content://") && !source_trimmed.starts_with("file://") {
+        let src_p = PathBuf::from(&source_trimmed);
+        if src_p == dest {
+            #[cfg(unix)]
+            if executable.unwrap_or(false) {
+                let mut perms = std::fs::metadata(&dest)?.permissions();
+                perms.set_mode(0o755);
+                std::fs::set_permissions(&dest, perms)?;
+            }
+            return Ok(dest.to_string_lossy().into_owned());
+        }
+    }
+
+    let make_exec = executable.unwrap_or(false);
+    let app_clone = app.clone();
+    let dest_clone = dest.clone();
+
+    let copied = tauri::async_runtime::spawn_blocking(move || -> Result<PathBuf, Error> {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let tmp_path = target_dir.join(format!(".import-{stamp}.tmp"));
+
+        let copy_res: Result<(), Error> = (|| {
+            let mut dst_file = std::fs::File::create(&tmp_path).map_err(|e| {
+                Error::Message(format!("无法创建目标文件 ({}): {e}", dest_clone.display()))
+            })?;
+
+            if source_trimmed.starts_with("content://") || source_trimmed.starts_with("file://") {
+                use std::str::FromStr;
+                use tauri_plugin_fs::{FilePath, FsExt, OpenOptions};
+
+                let fp = FilePath::from_str(&source_trimmed)
+                    .unwrap_or_else(|_| FilePath::Path(PathBuf::from(&source_trimmed)));
+                let mut opts = OpenOptions::new();
+                opts.read(true);
+                let mut src_file = app_clone.fs().open(fp, opts).map_err(|e| {
+                    Error::Message(format!("无法读取所选文件（系统授权或路径无效）: {e}"))
+                })?;
+                std::io::copy(&mut src_file, &mut dst_file)
+                    .map_err(|e| Error::Message(format!("导入复制失败（请检查存储空间）: {e}")))?;
+            } else {
+                let mut src_file = std::fs::File::open(&source_trimmed)
+                    .map_err(|e| Error::Message(format!("无法打开源文件: {e}")))?;
+                std::io::copy(&mut src_file, &mut dst_file)
+                    .map_err(|e| Error::Message(format!("导入复制失败（请检查存储空间）: {e}")))?;
+            }
+
+            dst_file.sync_all().ok();
+            Ok(())
+        })();
+
+        if let Err(err) = copy_res {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(err);
+        }
+
+        if let Err(e) = std::fs::rename(&tmp_path, &dest_clone) {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(Error::Message(format!("保存导入文件失败: {e}")));
+        }
+
+        #[cfg(unix)]
+        if make_exec {
+            if let Ok(meta) = std::fs::metadata(&dest_clone) {
+                let mut perms = meta.permissions();
+                perms.set_mode(0o755);
+                let _ = std::fs::set_permissions(&dest_clone, perms);
+            }
+        }
+
+        info!("Stream-imported {} -> {}", source_trimmed, dest_clone.display());
+        Ok(dest_clone)
+    })
+    .await
+    .map_err(|e| Error::Message(format!("后台导入任务中断: {e}")))??;
+
+    Ok(copied.to_string_lossy().into_owned())
+}

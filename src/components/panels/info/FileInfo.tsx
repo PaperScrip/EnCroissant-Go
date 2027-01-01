@@ -20,20 +20,26 @@ function FileInfo({
   if (!tabFile) return null;
   return (
     <>
-      <Group justify="space-between" py="sm" px="md">
-        <Text>
+      <Group justify="space-between" py="sm" px="md" wrap="nowrap" style={{ minWidth: 0 }}>
+        <Text style={{ flexShrink: 0 }}>
           {t("Files.GameCountSuffix", {
             count: tabFile.numGames ?? 0,
             number: formatNumber(tabFile.numGames ?? 0),
           })}
         </Text>
-        <Group>
+        <Group wrap="nowrap" style={{ minWidth: 0 }}>
           <Tooltip label={tabFile.path}>
-            <Code>{tabFile.path.split(/[\\/]/).pop()}</Code>
+            <Code
+              title={tabFile.path}
+              style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+            >
+              {tabFile.path.split(/[\\/]/).pop()}
+            </Code>
           </Tooltip>
 
           <Tooltip label={t("Files.Reload")}>
             <ActionIcon
+              style={{ flexShrink: 0 }}
               variant="outline"
               size="sm"
               onClick={() =>

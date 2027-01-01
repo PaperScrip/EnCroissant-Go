@@ -450,3 +450,32 @@ pub async fn lichess_arena_detail(tournament_id: String) -> Result<serde_json::V
         .await
         .map_err(|e| Error::Message(format!("解析 Arena 详情失败: {e}")))
 }
+
+#[tauri::command]
+#[specta::specta]
+pub async fn lichess_game_summary(game_id: String) -> Result<serde_json::Value, Error> {
+    let clean = game_id.trim();
+    if clean.len() < 8 || !clean.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return Err(Error::Message("无效的 Lichess 对局 ID".into()));
+    }
+    let id8 = &clean[..8];
+    let client = build_lichess_client(15).map_err(Error::Message)?;
+    let url = format!(
+        "https://lichess.org/game/export/{id8}?moves=false&tags=true&clocks=false&evals=false&opening=false"
+    );
+    let resp = client
+        .get(&url)
+        .header("Accept", "application/json")
+        .send()
+        .await
+        .map_err(|e| Error::Message(format!("获取 Lichess 对局摘要失败: {e}")))?;
+    if !resp.status().is_success() {
+        return Err(Error::Message(format!(
+            "Lichess 对局摘要返回 HTTP {}",
+            resp.status().as_u16()
+        )));
+    }
+    resp.json()
+        .await
+        .map_err(|e| Error::Message(format!("解析 Lichess 对局摘要失败: {e}")))
+}

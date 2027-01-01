@@ -54,7 +54,9 @@ import {
   flipBoardAfterMoveAtom,
   currentGameIdAtom,
   currentGameStateAtom,
+  currentPlaySelfAssistAtom,
   currentPlayersAtom,
+  enginesAtom,
   gameInputColorAtom,
   gameOpeningBookEnabledAtom,
   gameOpeningBookMaxPlyAtom,
@@ -69,6 +71,8 @@ import { positionFromFen } from "@/utils/chessops";
 import { getDatabasesDir } from "@/utils/directories";
 import { getOpponentDisplayName } from "@/utils/rodentPersonalities";
 import type { GameHeaders } from "@/utils/treeReducer";
+import { evaluateSelfMoveOnly } from "@/utils/playSelfAssist";
+import type { LocalEngine } from "@/utils/engines";
 import { unwrap } from "@/utils/unwrap";
 import EngineLogsView from "../common/EngineLogsView";
 import FileInput from "../common/FileInput";
@@ -868,16 +872,28 @@ function BoardGame() {
     };
   }, []);
 
+  const playSelfAssist = useAtomValue(currentPlaySelfAssistAtom);
+  const allEngines = useAtomValue(enginesAtom);
   const handleHumanMove = useCallback(
     async (uci: string) => {
       if (!gameId || gameState !== "playing") return;
+      const humanMovePath = [...store.getState().position];
       try {
         await commands.makeGameMove(gameId, uci);
+        if (playSelfAssist && humanMovePath.length > 0) {
+          const locals = (allEngines ?? []).filter((e): e is LocalEngine => e.type === "local");
+          void evaluateSelfMoveOnly({
+            taskId: `play_assist_${activeTab ?? gameId}`,
+            store,
+            movePath: humanMovePath,
+            engines: locals,
+          }).catch(() => {});
+        }
       } catch (err) {
         console.error("Failed to make move:", err);
       }
     },
-    [gameId, gameState],
+    [gameId, gameState, playSelfAssist, allEngines, activeTab, store],
   );
 
   const pendingMovesRef = useRef<{ uci: string; clock: number | null }[] | null>(null);

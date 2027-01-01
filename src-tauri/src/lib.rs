@@ -67,7 +67,7 @@ use crate::{
         delete_duplicated_games, edit_db_info, get_db_info, get_games, get_players, merge_players,
         write_db_game,
     },
-    fs::{download_file, file_exists, get_file_metadata, get_file_size, http_get, list_dir_files},
+    fs::{download_file, file_exists, get_file_metadata, get_file_size, http_get, import_local_file_to_dir, list_dir_files},
     opening::{
         get_opening_from_fen, get_opening_from_fens, get_opening_from_name, search_opening_name,
     },
@@ -146,6 +146,7 @@ pub fn run() {
             get_file_metadata,
             get_file_size,
             list_dir_files,
+            import_local_file_to_dir,
             merge_players,
             convert_pgn,
             append_pgn_to_db,
@@ -205,7 +206,8 @@ pub fn run() {
             lichess_watch::lichess_broadcast_round,
             lichess_watch::lichess_broadcast_stream,
             lichess_watch::lichess_arenas_current,
-            lichess_watch::lichess_arena_detail
+            lichess_watch::lichess_arena_detail,
+            lichess_watch::lichess_game_summary
         ))
         .events(tauri_specta::collect_events!(
             BestMovesPayload,
