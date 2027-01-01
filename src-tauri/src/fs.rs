@@ -101,6 +101,8 @@ pub async fn download_file(
     let client = http_client()?;
 
     let mut req = client.get(&url);
+    // Neural network downloads can be ~100 MB; allow more than the default request timeout.
+    let req = req.timeout(Duration::from_secs(15 * 60));
     // add Bearer if token is present
     if let Some(token) = token {
         let mut header_map = HeaderMap::new();

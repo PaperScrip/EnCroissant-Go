@@ -4,6 +4,7 @@ import useSWR from "swr";
 import { z } from "zod";
 import { type BestMoves, commands, type EngineOptions, type GoMode } from "@/bindings";
 import { unwrap } from "./unwrap";
+import { isStockfishMissingNnue, SF_NNUE_MISSING_MESSAGE } from "./stockfishNnue";
 
 export const requiredEngineSettings = ["MultiPV", "Threads", "Hash"];
 
@@ -87,6 +88,9 @@ export function getBestMoves(
     goMode: GoMode,
     options: EngineOptions,
 ): Promise<[number, BestMoves[]] | null> {
+    if (isStockfishMissingNnue(engine)) {
+        return Promise.reject(new Error(SF_NNUE_MISSING_MESSAGE));
+    }
     return commands
         .getBestMoves(engine.id, engine.path, tab, goMode, options)
         .then((r) => unwrap(r));

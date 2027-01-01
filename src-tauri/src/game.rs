@@ -644,6 +644,9 @@ impl GameManager {
 
         if let PlayerConfig::Engine { path, options, .. } = &config.white {
             let path_buf = PathBuf::from(path);
+            let mut prepared_options = options.clone();
+            crate::chess::prepare_stockfish_options(&path_buf, &app, &mut prepared_options)?;
+            let options = &prepared_options;
             let lc0_fallback = crate::chess::is_lc0_path(&path_buf)
                 && crate::chess::is_lc0_opencl_failed();
             let mut engine = BaseEngine::spawn(path_buf).await?;
@@ -672,6 +675,9 @@ impl GameManager {
 
         if let PlayerConfig::Engine { path, options, .. } = &config.black {
             let path_buf = PathBuf::from(path);
+            let mut prepared_options = options.clone();
+            crate::chess::prepare_stockfish_options(&path_buf, &app, &mut prepared_options)?;
+            let options = &prepared_options;
             let lc0_fallback = crate::chess::is_lc0_path(&path_buf)
                 && crate::chess::is_lc0_opencl_failed();
             let mut engine = BaseEngine::spawn(path_buf).await?;

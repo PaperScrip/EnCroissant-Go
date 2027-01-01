@@ -1,3 +1,4 @@
+import { SF_NNUE_MISSING_MESSAGE } from "@/utils/stockfishNnue";
 import {
   Accordion,
   ActionIcon,
@@ -283,9 +284,17 @@ function BestMovesComponent({
                 <Table.Td>
                   <Box
                     p="xs"
+                    className={engineError === SF_NNUE_MISSING_MESSAGE ? "sf-nnue-error" : undefined}
+                    data-testid={engineError === SF_NNUE_MISSING_MESSAGE ? "sf-nnue-analysis-details" : undefined}
                     style={{
-                      backgroundColor: "rgba(224, 49, 49, 0.12)",
-                      border: "1px solid rgba(224, 49, 49, 0.45)",
+                      backgroundColor:
+                        engineError === SF_NNUE_MISSING_MESSAGE
+                          ? "rgba(253, 126, 20, 0.10)"
+                          : "rgba(224, 49, 49, 0.12)",
+                      border:
+                        engineError === SF_NNUE_MISSING_MESSAGE
+                          ? "1px solid rgba(253, 126, 20, 0.45)"
+                          : "1px solid rgba(224, 49, 49, 0.45)",
                       borderRadius: "var(--mantine-radius-sm)",
                       maxHeight: 140,
                       overflowY: "auto",
@@ -296,7 +305,7 @@ function BestMovesComponent({
                   >
                     <Text
                       size="xs"
-                      c="red"
+                      c={engineError === SF_NNUE_MISSING_MESSAGE ? "orange" : "red"}
                       fw={600}
                       style={{
                         whiteSpace: "pre-wrap",
@@ -405,8 +414,16 @@ function EngineTop({
             )}
           </div>
         ) : engineError ? (
-          <Text component="span" size="xs" c="red" fw={600} className={classes.stats} truncate>
-            Error
+          <Text
+            component="span"
+            size="xs"
+            c={engineError === SF_NNUE_MISSING_MESSAGE ? "orange" : "red"}
+            fw={600}
+            className={classes.stats}
+            data-testid={engineError === SF_NNUE_MISSING_MESSAGE ? "sf-nnue-analysis-hint" : undefined}
+            style={engineError === SF_NNUE_MISSING_MESSAGE ? { whiteSpace: "normal" } : undefined}
+          >
+            {engineError === SF_NNUE_MISSING_MESSAGE ? "请先下载 NNUE" : "Error"}
           </Text>
         ) : loading ? (
           <Text component="span" size="xs" c="dimmed" className={classes.stats} truncate>

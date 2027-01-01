@@ -1531,3 +1531,42 @@ a,
     min-width: 0;
   }
 }
+
+/* Show the complete missing-NNUE instructions in compact landscape analysis. */
+@media (max-height: 520px) and (orientation: landscape) {
+  #topRight .mantine-Accordion-content td > div.sf-nnue-error {
+    display: block !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    margin: 4px 0;
+    padding: 6px 8px !important;
+    overflow: visible !important;
+    text-align: left;
+  }
+
+  #topRight .mantine-Accordion-content .sf-nnue-error .mantine-Text-root {
+    display: block !important;
+    height: auto !important;
+    margin: 0 !important;
+    font-family: var(--mantine-font-family) !important;
+    font-size: 12px !important;
+    font-weight: 500;
+    line-height: 1.5 !important;
+    white-space: pre-wrap !important;
+    text-align: left;
+    overflow: visible !important;
+  }
+
+  #topRight .mantine-Accordion-panel:has(.sf-nnue-error),
+  #topRight .mantine-Accordion-content:has(.sf-nnue-error) {
+    height: auto !important;
+    max-height: none !important;
+  }
+
+  #topRight [data-testid="sf-nnue-analysis-hint"] {
+    flex-shrink: 0;
+    white-space: nowrap !important;
+    margin-left: 4px;
+  }
+}

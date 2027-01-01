@@ -1,5 +1,6 @@
 import { produce } from "immer";
 import { commands, type BestMoves } from "@/bindings";
+import { usableEngines } from "@/utils/stockfishNnue";
 import type { TreeStore } from "@/state/store/tree";
 import { ANNOTATION_INFO, type Annotation } from "@/utils/annotation";
 import { positionFromFen } from "@/utils/chessops";
@@ -7,7 +8,8 @@ import type { LocalEngine } from "@/utils/engines";
 import { getWinChance, normalizeScore } from "@/utils/score";
 import { getNodeAtPath } from "@/utils/treeReducer";
 
-function pickAssistEngine(engines: LocalEngine[]): LocalEngine | null {
+function pickAssistEngine(all: LocalEngine[]): LocalEngine | null {
+  const engines = usableEngines(all);
   if (engines.length === 0) return null;
   const sf = engines.find(
     (e) =>

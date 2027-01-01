@@ -22,9 +22,12 @@ import {
   withLc0AnalysisWeights,
 } from "@/utils/lc0AnalysisWeights";
 import { isLc0Engine } from "@/utils/rodentPersonalities";
+import { isStockfishMissingNnue, usableEngines, SF_NNUE_MISSING_MESSAGE } from "@/utils/stockfishNnue";
+import { notifications } from "@mantine/notifications";
 import type { TreeNode } from "@/utils/treeReducer";
 
-function pickQuickReportEngine(locals: LocalEngine[], configuredId: string): LocalEngine | null {
+function pickQuickReportEngine(all: LocalEngine[], configuredId: string): LocalEngine | null {
+  const locals = usableEngines(all);
   if (locals.length === 0) return null;
   if (configuredId) {
     const exact = locals.find((e) => e.id === configuredId);
@@ -146,8 +149,23 @@ export function WatchQuickReportModal({
     const locals = (enginesRef.current ?? []).filter((e): e is LocalEngine => e.type === "local");
     const chosen = pickQuickReportEngine(locals, configuredEngineId);
     if (!chosen) {
+      if (locals.some(isStockfishMissingNnue)) {
+        notifications.show({ id: "sf-nnue-quick-report", color: "orange", message: SF_NNUE_MISSING_MESSAGE });
+      }
       onDoneRef.current();
       return;
+    }
+
+    if (
+      configuredEngineId
+        ? locals.some((e) => e.id === configuredEngineId && isStockfishMissingNnue(e))
+        : locals.some(isStockfishMissingNnue)
+    ) {
+      notifications.show({
+        id: "sf-nnue-quick-report",
+        color: "orange",
+        message: "Stockfish 19 尚未下载 NNUE，快速 Report 已改用 " + chosen.name + "。",
+      });
     }
 
     startedKeyRef.current = reqKey;

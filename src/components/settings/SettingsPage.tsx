@@ -790,7 +790,7 @@ export default function Page() {
       id: "watch-quick-report-engine",
       category: "watch",
       title: "快速 Report 引擎",
-      description: "选择观战中途快速分析使用的本地引擎（默认优先 Stockfish，无 SF 版自动回退）",
+      description: "选择观战中途快速分析使用的本地引擎（默认优先 Stockfish；未下载 Stockfish NNUE 时自动改用其他本地引擎）",
       keywords: ["watch", "quick", "report", "engine", "stockfish", "观战", "引擎"],
       render: () => (
         <Select

@@ -71,6 +71,11 @@ import {
 } from "@/utils/bundledEngines";
 import { getEngineWeightsDir } from "@/utils/directories";
 import { baseName } from "./lc0CuratedNets";
+import {
+  isAndroidBundledStockfish,
+  isStockfishMissingNnue,
+  isStockfishNnueSizeValid,
+} from "@/utils/stockfishNnue";
 import { isAndroid } from "@/utils/platform";
 import { unwrap } from "@/utils/unwrap";
 import ConfirmModal from "../common/ConfirmModal";
@@ -400,6 +405,28 @@ function EngineSettings({
     }
   }
 
+  // Downloads can finish after other engine settings change; bind to the engine that started it.
+  const weightEngineId = engine.id;
+  function setWeightSetting(
+    name: string,
+    value: string | number | boolean | null,
+    _def: string | number | boolean | null,
+  ) {
+    setEngines(async (prev) => {
+      const copy = [...(await prev)];
+      const index = copy.findIndex((e) => e.id === weightEngineId);
+      if (index >= 0) {
+        const target = copy[index];
+        const settings = [...(target.settings ?? [])];
+        const at = settings.findIndex((s) => s.name === name);
+        if (at >= 0) settings[at] = { name, value };
+        else settings.push({ name, value });
+        copy[index] = { ...target, settings } as Engine;
+      }
+      return copy;
+    });
+  }
+
   const [deleteModal, toggleDeleteModal] = useToggle();
   const [jsonModal, toggleJSONModal] = useToggle();
   const syzygyPathSeparator = platform() === "windows" ? ";" : ":";
@@ -474,7 +501,7 @@ function EngineSettings({
         />
 
         <Divider variant="dashed" label="Neural Network Weights (外部链接下载 / 本地导入)" />
-        <NeuralNetworkWeightsCard engine={engine} setSetting={setSetting} />
+        <NeuralNetworkWeightsCard key={engine.id} engine={engine} setSetting={setWeightSetting} />
 
         <Divider variant="dashed" label={t("Engines.Settings.AdvancedSettings")} />
         <SimpleGrid cols={2} className="engine-uci-grid">
@@ -854,6 +881,14 @@ function NeuralNetworkWeightsCard({
     };
   }, []);
 
+  async function verifyStockfishWeight(path: string, isZip: boolean) {
+    if (isZip || !isAndroidBundledStockfish(engine)) return;
+    const size = await commands.getFileSize(path);
+    if (size.status !== "ok" || !isStockfishNnueSizeValid(path, size.data)) {
+      throw new Error("权重文件不完整或无法读取，请重新下载或导入 NNUE 文件。");
+    }
+  }
+
   async function handleDownloadWeight() {
     const trimmed = weightUrl.trim();
     if (!trimmed) return;
@@ -882,6 +917,8 @@ function NeuralNetworkWeightsCard({
       if (res.status === "error") {
         throw new Error(res.error);
       }
+
+      await verifyStockfishWeight(targetPath, isZip);
 
       // Lc0: only save into the local library. Binding it to WeightsFile would change the
       // engine default, and the analysis net is controlled solely by 分析专用权重网.
@@ -932,6 +969,7 @@ function NeuralNetworkWeightsCard({
       if (typeof selected !== "string") return;
       const weightsDir = await getEngineWeightsDir();
       const destPath = await importLocalFileToDir(selected, weightsDir);
+      await verifyStockfishWeight(destPath, false);
       if (isLc0) {
         notifications.show({
           title: "Resource imported",
@@ -999,6 +1037,11 @@ function NeuralNetworkWeightsCard({
             </Button>
           )}
         </Group>
+        {isStockfishMissingNnue(engine) && (
+          <Text size="xs" c="orange" data-testid="sf-nnue-weights-hint">
+            Stockfish 19 尚未安装 NNUE 权重网。点击「Fill SF19 NNUE URL」填入官方链接，再点击 Download；也可以点击 Local 导入本地文件。下载或导入后会自动绑定 EvalFile。
+          </Text>
+        )}
         {isLc0 && <Lc0AnalysisWeightsSelect />}
         {isLc0 && (
           <Lc0WeightsSwitcher

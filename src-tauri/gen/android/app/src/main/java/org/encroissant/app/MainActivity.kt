@@ -180,6 +180,28 @@ class MainActivity : TauriActivity() {
         val dest = File(weightsDir, entry.getString("name"))
         if (!dest.isFile || dest.length() != entry.getLong("size")) return
       }
+      // Preserve the only copy of a legacy Stockfish network before removing the old directory.
+      val sfName = "nn-1a298aa575a0.nnue"
+      val sfSize = 98511183L
+      val legacySf = File(staleDir, sfName)
+      val currentSf = File(weightsDir, sfName)
+      if (
+        legacySf.isFile && legacySf.length() == sfSize &&
+          !(currentSf.isFile && currentSf.length() == sfSize)
+      ) {
+        val tmp = File(weightsDir, sfName + ".legacy.tmp")
+        try {
+          legacySf.inputStream().use { input ->
+            FileOutputStream(tmp).use { output -> input.copyTo(output, 1 shl 20); output.fd.sync() }
+          }
+          if (currentSf.exists() && !currentSf.delete()) throw java.io.IOException("Cannot replace " + currentSf)
+          if (!tmp.renameTo(currentSf)) throw java.io.IOException("Cannot move legacy network")
+        } catch (e: Exception) {
+          tmp.delete()
+          Log.w(tag, "Keeping legacy Stockfish network", e)
+          return
+        }
+      }
       if (staleDir.deleteRecursively()) {
         Log.i(tag, "Removed stale " + staleDir.absolutePath)
       } else {

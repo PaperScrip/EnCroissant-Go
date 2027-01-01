@@ -1,4 +1,4 @@
-import { Button, Checkbox, Group, Modal, NumberInput, Select, Stack } from "@mantine/core";
+import { Button, Checkbox, Group, Modal, NumberInput, Select, Stack, Text } from "@mantine/core";
 import { useForm } from "@mantine/form";
 import { useAtom, useAtomValue } from "jotai";
 import { atomWithStorage } from "jotai/utils";
@@ -16,6 +16,12 @@ import {
 } from "@/utils/lc0AnalysisWeights";
 import { isLc0Engine } from "@/utils/rodentPersonalities";
 import Lc0AnalysisWeightsSelect from "@/components/engines/Lc0AnalysisWeightsSelect";
+import { notifications } from "@mantine/notifications";
+import {
+  isStockfishMissingNnue,
+  SF_NNUE_MISSING_MESSAGE,
+  usableEngines,
+} from "@/utils/stockfishNnue";
 
 const reportSettingsAtom = atomWithStorage("report-settings", {
   novelty: true,
@@ -66,18 +72,31 @@ function ReportModal({
     },
   });
 
+  const isFallback =
+    localEngines.some((e) => e.id === reportSettings.engine && isStockfishMissingNnue(e)) ||
+    (!localEngines.some((e) => e.id === reportSettings.engine) &&
+      isStockfishMissingNnue(localEngines[0]));
+  const fallbackEngine = isFallback ? usableEngines(localEngines)[0] : undefined;
+
   useEffect(() => {
+    const available = usableEngines(localEngines);
+    const preferred = localEngines.find((e) => e.id === reportSettings.engine);
     const engine =
       localEngines.length === 0
         ? ""
-        : !reportSettings.engine || !localEngines.some((l) => l.id === reportSettings.engine)
-          ? localEngines[0].id
-          : reportSettings.engine;
+        : preferred && !isStockfishMissingNnue(preferred)
+          ? preferred.id
+          : (available[0] ?? localEngines[0]).id;
 
     form.setValues({ ...reportSettings, engine });
   }, [localEngines, reportSettings]);
 
   async function analyze() {
+    const selectedEngine = localEngines.find((e) => e.id === form.values.engine);
+    if (isStockfishMissingNnue(selectedEngine)) {
+      notifications.show({ id: "sf-nnue-report", color: "orange", message: SF_NNUE_MISSING_MESSAGE });
+      return;
+    }
     setReportSettings(form.values);
     setInProgress(true);
     closeReportingMode();
@@ -145,6 +164,13 @@ function ReportModal({
             }
             {...form.getInputProps("engine")}
           />
+          {isStockfishMissingNnue(localEngines.find((e) => e.id === form.values.engine)) ? (
+            <Text size="sm" c="orange">{SF_NNUE_MISSING_MESSAGE}</Text>
+          ) : fallbackEngine && form.values.engine === fallbackEngine.id ? (
+            <Text size="sm" c="orange">
+              Stockfish 19 尚未下载 NNUE 权重网，报告暂时改用 {fallbackEngine.name}。
+            </Text>
+          ) : null}
           {isLc0Engine(localEngines.find((e) => e.id === form.values.engine)) && (
             <Lc0AnalysisWeightsSelect compact />
           )}

@@ -468,6 +468,70 @@ fn prepare_lc0_options(
     )))
 }
 
+const SF_NNUE_NAME: &str = "nn-1a298aa575a0.nnue";
+const SF_NNUE_SIZE: u64 = 98_511_183;
+const SF_NNUE_MISSING: &str =
+    "Stockfish 19 需要先下载或导入 NNUE 权重网（nn-1a298aa575a0.nnue）。请前往「引擎」页面，选择 Stockfish 19，在神经网络权重卡片中下载。";
+
+fn valid_sf_nnue(path: &std::path::Path) -> bool {
+    match std::fs::metadata(path) {
+        Ok(m) if m.is_file() && m.len() > 0 => {
+            path.file_name().and_then(|n| n.to_str()) != Some(SF_NNUE_NAME) || m.len() == SF_NNUE_SIZE
+        }
+        _ => false,
+    }
+}
+
+fn resolve_sf_nnue(options: &mut Vec<EngineOption>, candidates: &[PathBuf]) -> Result<(), Error> {
+    let current = options
+        .iter()
+        .rev()
+        .find(|o| o.name.eq_ignore_ascii_case("EvalFile"))
+        .map(|o| o.value.trim().to_string())
+        .unwrap_or_default();
+    let mut selected = None;
+    if !current.is_empty() && valid_sf_nnue(std::path::Path::new(&current)) {
+        selected = Some(current);
+    }
+    if selected.is_none() {
+        selected = candidates
+            .iter()
+            .find(|p| valid_sf_nnue(p))
+            .map(|p| p.to_string_lossy().to_string());
+    }
+    let selected = selected.ok_or_else(|| Error::Message(SF_NNUE_MISSING.to_string()))?;
+    options.retain(|o| !o.name.eq_ignore_ascii_case("EvalFile"));
+    options.push(EngineOption {
+        name: "EvalFile".to_string(),
+        value: selected,
+    });
+    Ok(())
+}
+
+/// The bundled Android Stockfish has no embedded network. Resolve a usable external
+/// NNUE before starting an analysis, report, or game.
+pub(crate) fn prepare_stockfish_options(
+    path: &std::path::Path,
+    app: &tauri::AppHandle,
+    options: &mut Vec<EngineOption>,
+) -> Result<(), Error> {
+    if !cfg!(target_os = "android") {
+        return Ok(());
+    }
+    if path.file_name().and_then(|n| n.to_str()) != Some("libstockfish.so") {
+        return Ok(());
+    }
+    let mut candidates = Vec::new();
+    if let Ok(dir) = app.path().app_data_dir() {
+        candidates.push(dir.join("engines").join("weights").join(SF_NNUE_NAME));
+    }
+    #[cfg(target_os = "android")]
+    if let Some(dir) = crate::ANDROID_APP_DATA_DIR.get() {
+        candidates.push(dir.join("engines").join("weights").join(SF_NNUE_NAME));
+    }
+    resolve_sf_nnue(options, &candidates)
+}
+
 fn format_engine_failure(
     reason: &str,
     status: Option<std::process::ExitStatus>,
@@ -510,6 +574,7 @@ pub async fn get_best_moves(
 
     let mut options = options;
     prepare_lc0_options(&path, &app, &mut options)?;
+    prepare_stockfish_options(&path, &app, &mut options.extra_options)?;
 
     if state.engine_processes.contains_key(&key) {
         let mut reuse_failed = false;
@@ -828,6 +893,7 @@ pub async fn analyze_game(
         extra_options: uci_options,
     };
     prepare_lc0_options(&path, &app, &mut prepared_uci_options)?;
+    prepare_stockfish_options(&path, &app, &mut prepared_uci_options.extra_options)?;
     let uci_options = prepared_uci_options.extra_options;
 
     let (mut proc, mut reader) = EngineProcess::new(path).await?;

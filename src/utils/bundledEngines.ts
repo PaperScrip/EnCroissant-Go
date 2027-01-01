@@ -17,6 +17,7 @@ import { enginesAtom, enginesStorageAtom } from "@/state/atoms";
 import type { Engine, LocalEngine } from "@/utils/engines";
 import { getEngineWeightsDir } from "@/utils/directories";
 import { isAndroid } from "@/utils/platform";
+import { isStockfishNnueSizeValid } from "@/utils/stockfishNnue";
 
 export const SF19_DEFAULT_NNUE_NAME = "nn-1a298aa575a0.nnue";
 export const SF19_DEFAULT_NNUE_URL =
@@ -209,6 +210,30 @@ async function doUnpackBundledWeights(): Promise<BundledWeightPaths> {
     }
   }
 
+  // The no-NNUE package keeps Stockfish. Reuse a previously unpacked, downloaded,
+  // or imported default network when it is complete.
+  if (!result.sfEvalFile && !(manifest.files ?? []).some((e) => e.name === SF19_DEFAULT_NNUE_NAME)) {
+    const candidates = [
+      await join(weightsDir, SF19_DEFAULT_NNUE_NAME),
+      await join(await appDataDir(), "engines", "weights", SF19_DEFAULT_NNUE_NAME),
+    ];
+    for (const candidate of candidates) {
+      if (isStockfishNnueSizeValid(candidate, await fileSizeOnDisk(candidate))) {
+        result.sfEvalFile = candidate;
+        break;
+      }
+    }
+    // Do not keep a truncated official network in the shared location.
+    if (!result.sfEvalFile) {
+      const partial = candidates[0];
+      const size = await fileSizeOnDisk(partial);
+      if (size !== null) await removeIfExists(partial);
+    }
+    if (marker[SF19_DEFAULT_NNUE_NAME]) {
+      delete marker[SF19_DEFAULT_NNUE_NAME];
+    }
+  }
+
   const after = JSON.stringify(marker);
   if (after !== before) {
     try {
@@ -341,16 +366,26 @@ export async function syncBundledAndroidEngines(): Promise<boolean> {
           mpv.value = 3;
           settingsChanged = true;
         }
+        const current = settings.find((s) => s.name === "EvalFile");
+        const currentValue = typeof current?.value === "string" ? current.value.trim() : "";
+        const currentValid =
+          currentValue !== "" &&
+          isStockfishNnueSizeValid(currentValue, await fileSizeOnDisk(currentValue));
         if (bundledWeights.sfEvalFile) {
-          const current = settings.find((s) => s.name === "EvalFile");
-          const currentValue = typeof current?.value === "string" ? current.value.trim() : "";
-          // One-time migration on overwrite install, or whenever EvalFile is unset.
-          if ((migrateWeights || currentValue === "") &&
+          // Rebind after switching variants or when the previous file no longer exists.
+          // Preserve a valid custom network chosen by the user.
+          if ((!currentValid || migrateWeights) &&
               upsertSetting(settings, "EvalFile", bundledWeights.sfEvalFile)) {
             settingsChanged = true;
           }
-        } else if (migrateWeights && hasSf) {
-          weightsMigrationDone = false;
+        } else {
+          if (current && !currentValid) {
+            for (let i = settings.length - 1; i >= 0; i--) {
+              if (settings[i].name === "EvalFile") settings.splice(i, 1);
+            }
+            settingsChanged = true;
+          }
+          if (migrateWeights) weightsMigrationDone = false;
         }
         if (existing.path !== sfPath || settingsChanged) {
           next[idx] = { ...existing, path: sfPath, settings };
