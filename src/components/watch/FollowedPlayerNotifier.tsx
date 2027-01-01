@@ -5,7 +5,12 @@ import { invoke } from "@tauri-apps/api/core";
 import { useAtomValue, useSetAtom } from "jotai";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { commands } from "@/bindings";
-import { activeTabAtom, tabsAtom, watchFollowedPlayersAtom } from "@/state/atoms";
+import {
+  activeTabAtom,
+  tabsAtom,
+  watchFollowedPlayersAtom,
+  watchFollowedPopupEnabledAtom,
+} from "@/state/atoms";
 import { getWatchTab } from "@/utils/lichess/watch";
 import { openLichessWatchTab } from "./openWatchTab";
 
@@ -83,6 +88,13 @@ function saveNotifiedSet(set: Set<string>) {
 }
 
 export function FollowedPlayerNotifier() {
+  const enabled = useAtomValue(watchFollowedPopupEnabledAtom);
+  // Unmounting stops timers and listeners and discards any in-flight polling results.
+  if (!enabled) return null;
+  return <ActiveFollowedPlayerNotifier />;
+}
+
+function ActiveFollowedPlayerNotifier() {
   const followed = useAtomValue(watchFollowedPlayersAtom);
   const tabs = useAtomValue(tabsAtom);
   const setTabs = useSetAtom(tabsAtom);

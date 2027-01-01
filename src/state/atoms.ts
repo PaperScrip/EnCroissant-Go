@@ -789,6 +789,13 @@ export const watchFollowedPlayersAtom = atomWithStorage<FollowedLichessPlayer[]>
     { getOnInit: true },
 );
 
+export const watchFollowedPopupEnabledAtom = atomWithStorage<boolean>(
+    "watch-followed-popup-enabled",
+    true,
+    undefined,
+    { getOnInit: true },
+);
+
 export const watchFollowedChessComPlayersAtom = atomWithStorage<FollowedChessComPlayer[]>(
     "watch-followed-chesscom-players",
     [],

@@ -1,3 +1,5 @@
+import { watchFollowedPopupEnabledAtom } from "@/state/atoms";
+import { useAtom as useFollowedPopupAtom } from "jotai";
 import {
   ActionIcon,
   Card,
@@ -699,7 +701,15 @@ export default function Page() {
       },
       // Privacy settings
       {
-      id: "watch-rec-arrow-color",
+        id: "watch-followed-popup-enabled",
+        category: "watch",
+        title: "关注棋手开局应用内弹窗",
+        description: "应用在前台时，关注的棋手开局会显示应用内弹窗。关闭后不再检查或弹出提醒。",
+        keywords: ["watch", "followed", "popup", "notification", "观战", "关注", "棋手", "开局", "弹窗"],
+        render: () => <FollowedPopupSwitch />,
+      },
+      {
+        id: "watch-rec-arrow-color",
       category: "watch",
       title: "观战推荐箭头颜色",
       description: "观战时棋手着法与引擎推荐不同，标出引擎最佳着箭头的颜色（默认 #90EE90）",
@@ -916,7 +926,7 @@ export default function Page() {
       },
       watch: {
         title: "观战设置",
-        description: "自定义 Lichess 观战时的引擎推荐箭头样式与中途进场快速 Report 选项",
+        description: "自定义 Lichess 观战时的关注棋手开局弹窗、引擎推荐箭头样式与中途进场快速 Report 选项",
         icon: <IconSearch size="1rem" />,
       },
       repertoire: {
@@ -1183,7 +1193,7 @@ export default function Page() {
                     观战设置
                   </Text>
                   <Text size="xs" c="dimmed" mt={3} mb="lg">
-                    自定义 Lichess 观战时的引擎推荐箭头样式与中途进场快速 Report 选项
+                    自定义 Lichess 观战时的关注棋手开局弹窗、引擎推荐箭头样式与中途进场快速 Report 选项
                   </Text>
                   {renderCategorySettings("watch")}
                 </Tabs.Panel>
@@ -1216,5 +1226,18 @@ export default function Page() {
         </Tabs>
       )}
     </Stack>
+  );
+}
+
+function FollowedPopupSwitch() {
+  const [enabled, setEnabled] = useFollowedPopupAtom(watchFollowedPopupEnabledAtom);
+  return (
+    <Switch
+      size="lg"
+      checked={enabled}
+      onChange={(e) => setEnabled(e.currentTarget.checked)}
+      aria-label="关注棋手开局应用内弹窗"
+      data-testid="watch-followed-popup-switch"
+    />
   );
 }
