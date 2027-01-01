@@ -1,3 +1,4 @@
+import { getOpeningBooksDir } from "@/utils/directories";
 import {
   ActionIcon,
   Button,
@@ -29,11 +30,10 @@ import {
 import { useLoaderData } from "@tanstack/react-router";
 import { notifications } from "@mantine/notifications";
 import { resolve } from "@tauri-apps/api/path";
-import { open } from "@tauri-apps/plugin-dialog";
 import { readDir, remove } from "@tauri-apps/plugin-fs";
 import { commands } from "@/bindings";
-import { deriveFilenameFromUrl, importLocalFileToDir } from "@/utils/bundledEngines";
-import { getOpeningBooksDir } from "@/utils/directories";
+import { deriveFilenameFromUrl } from "@/utils/bundledEngines";
+import { importFilesBatch, pickMultiplePgn } from "@/utils/batchPgnImport";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import useSWR from "swr";
@@ -92,6 +92,8 @@ function FilesPage() {
   const { documentDir } = useLoaderData({ from: "/files" });
   const { files, isLoading, error, mutate } = useFileDirectory(documentDir);
 
+  const [localImporting, setLocalImporting] = useState(false);
+  const localImportRef = useRef(false);
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<Entry | null>(null);
   const [games, setGames] = useState<Map<number, string>>(new Map());
@@ -316,28 +318,28 @@ function FilesPage() {
                 <ActionIcon
                   variant="default"
                   size="lg"
+                  aria-label="导入本地文件"
+                  disabled={localImporting}
                   onClick={async () => {
+                    if (localImportRef.current) return;
+                    localImportRef.current = true;
+                    setLocalImporting(true);
                     try {
-                      const picked = await open({
-                        multiple: false,
+                      const picked = await pickMultiplePgn({
                         title: "Import PGN or Polyglot Opening Book (.pgn / .bin / .epd)",
                       });
-                      if (typeof picked !== "string") return;
-                      const isBook = /\.(bin|epd)$/i.test(picked);
-                      const targetDir = isBook ? await getOpeningBooksDir() : documentDir;
-                      const dest = await importLocalFileToDir(picked, targetDir);
+                      if (picked.length === 0) return;
+                      await importFilesBatch(picked, documentDir);
                       await mutate();
-                      notifications.show({
-                        title: "文件导入成功",
-                        message: `已保存到 ${dest}`,
-                        color: "green",
-                      });
                     } catch (e) {
                       notifications.show({
                         title: "文件导入失败",
                         message: e instanceof Error ? e.message : String(e),
                         color: "red",
                       });
+                    } finally {
+                      localImportRef.current = false;
+                      setLocalImporting(false);
                     }
                   }}
                 >

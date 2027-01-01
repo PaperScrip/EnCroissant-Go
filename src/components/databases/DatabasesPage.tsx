@@ -1,3 +1,4 @@
+import { stageAndConvertPgn } from "@/utils/batchPgnImport";
 import {
   ActionIcon,
   Alert,
@@ -475,7 +476,11 @@ export default function DatabasesPage() {
                             sourceFileName,
                           }));
                           try {
-                            await commands.convertPgn(files, selectedDatabase.file, null, "", null);
+                            if (files.length === 1) {
+                              await commands.convertPgn(files, selectedDatabase.file, null, "", null);
+                            } else {
+                              await stageAndConvertPgn(files, selectedDatabase.file, "", null);
+                            }
                             mutate();
                           } finally {
                             setConversionState((prev) => ({

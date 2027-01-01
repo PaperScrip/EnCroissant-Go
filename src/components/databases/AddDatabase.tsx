@@ -1,3 +1,4 @@
+import { stageAndConvertPgn } from "@/utils/batchPgnImport";
 import {
   Alert,
   Box,
@@ -78,7 +79,11 @@ function AddDatabase({
       sourceFileName,
     }));
     try {
-      unwrap(await commands.convertPgn(paths, dbPath, null, title, description ?? null));
+      if (paths.length === 1) {
+        unwrap(await commands.convertPgn(paths, dbPath, null, title, description ?? null));
+      } else {
+        await stageAndConvertPgn(paths, dbPath, title, description ?? null);
+      }
       await setDatabases(await getDatabases());
     } finally {
       setLoading(false);

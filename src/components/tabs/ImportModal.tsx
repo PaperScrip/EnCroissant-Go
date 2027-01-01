@@ -1,3 +1,5 @@
+import { friendlyFileName } from "@/utils/androidFileName";
+import { importFilesBatch, normalizePickedFiles, isPickerCancelled } from "@/utils/batchPgnImport";
 import {
   Button,
   Checkbox,
@@ -58,6 +60,7 @@ export default function ImportModal({
   const [pgn, setPgn] = useState("");
   const [fen, setFen] = useState("");
   const [file, setFile] = useState<string | null>(null);
+  const [batchFiles, setBatchFiles] = useState<string[]>([]);
   const [link, setLink] = useState("");
   const [importType, setImportType] = useState<ImportType>("PGN");
   const [filetype, setFiletype] = useState<FileType>("game");
@@ -106,6 +109,19 @@ export default function ImportModal({
 
   async function handleSubmit() {
     if (loading) return;
+    if (importType === "PGN" && batchFiles.length > 1) {
+      setLoading(true);
+      try {
+        await importFilesBatch(batchFiles, documentDir);
+        setFile(null);
+        setBatchFiles([]);
+        setFilename("");
+        setOpenModal(false);
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
     setLoading(true);
     if (importType === "PGN") {
       if (file || pgn) {
@@ -208,28 +224,43 @@ export default function ImportModal({
             label={t("Common.PGNFile")}
             description={t("Import.PGN.ClickToSelect")}
             onClick={async () => {
-              const selected = (await open({
-                multiple: false,
-
-                filters: [
-                  {
-                    name: t("Common.PGNFile"),
-                    extensions: ["pgn"],
-                  },
-                ],
-              })) as string;
-              setFile(selected);
+              let picked;
+              try {
+                picked = await open({
+                  multiple: true,
+                  filters: [
+                    {
+                      name: t("Common.PGNFile"),
+                      extensions: ["pgn"],
+                    },
+                  ],
+                });
+              } catch (e) {
+                if (isPickerCancelled(e)) return;
+                setError(e instanceof Error ? e.message : String(e));
+                return;
+              }
+              const chosen = normalizePickedFiles(picked);
+              if (chosen.length === 0) return;
+              setFile(chosen[0]);
+              setBatchFiles(chosen);
+              const firstName = friendlyFileName(chosen[0]).replace(/\.pgn$/i, "");
               setFilename(
-                selected
-                  .split(/(\\|\/)/g)
-                  .pop()
-                  ?.replace(".pgn", "") || "",
+                chosen.length > 1 ? firstName + " 等 " + chosen.length + " 个文件" : firstName,
               );
             }}
-            value={new File([new Blob()], file || "")}
+            value={
+              file
+                ? new File(
+                    [new Blob()],
+                    batchFiles.length > 1 ? filename : friendlyFileName(file),
+                  )
+                : new File([new Blob()], "")
+            }
             onChange={(e) => {
               if (e === null) {
                 setFile(null);
+                setBatchFiles([]);
                 setFilename("");
               }
             }}
@@ -246,13 +277,21 @@ export default function ImportModal({
           />
         </div>
 
+        {batchFiles.length > 1 && (
+          <Text size="sm" c="dimmed">
+            已选择 {batchFiles.length} 个文件，导入后将保存到「文件」页面。
+          </Text>
+        )}
+
         <Checkbox
           label={t("Import.SaveToCollection")}
+          hidden={batchFiles.length > 1}
+          style={batchFiles.length > 1 ? { display: "none" } : undefined}
           checked={save}
           onChange={(e) => setSave(e.currentTarget.checked)}
         />
 
-        {save && (
+        {save && batchFiles.length <= 1 && (
           <>
             <TextInput
               label={t("Common.Name")}

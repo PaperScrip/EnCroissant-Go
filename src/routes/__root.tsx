@@ -1,3 +1,5 @@
+import { importFilesBatch, pickMultiplePgn } from "@/utils/batchPgnImport";
+import { getDocumentDir } from "@/utils/directories";
 import { AppShell } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { createRootRouteWithContext, Outlet, useNavigate } from "@tanstack/react-router";
@@ -104,13 +106,18 @@ function RootLayout() {
   const { t } = useTranslation();
 
   const openNewFile = useCallback(async () => {
-    const selected = await open({
-      multiple: false,
+    const selected = await pickMultiplePgn({
       filters: [{ name: "PGN file", extensions: ["pgn"] }],
     });
-    if (typeof selected === "string") {
+    if (selected.length === 1) {
       navigate({ to: "/" });
-      openFile(selected, setTabs, setActiveTab);
+      openFile(selected[0], setTabs, setActiveTab);
+    } else if (selected.length > 1) {
+      const result = await importFilesBatch(selected, getDocumentDir);
+      if (result.succeeded.length > 0) {
+        navigate({ to: "/" });
+        await openFile(result.succeeded[0], setTabs, setActiveTab);
+      }
     }
   }, [navigate, setActiveTab, setTabs]);
 
